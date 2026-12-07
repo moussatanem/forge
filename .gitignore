@@ -1,0 +1,32 @@
+# --- Private planning (never commit) ---
+plan.md
+master-prompt.md
+
+# --- Claude Code personal overrides ---
+.claude/settings.local.json
+
+# --- Rust ---
+target/
+**/*.rs.bk
+
+# --- Node / Electron ---
+node_modules/
+dist/
+out/
+release/
+.vite/
+*.tsbuildinfo
+.pnpm-store/
+
+# --- Logs & env ---
+*.log
+.env
+.env.*
+!.env.example
+
+# --- OS / editors ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
