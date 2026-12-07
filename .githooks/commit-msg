@@ -1,0 +1,17 @@
+#!/bin/sh
+# Reject AI attribution in commit messages (AGENTS.md §4.1).
+# Enable once per clone: git config core.hooksPath .githooks
+msg_file="$1"
+
+# Ignore comment lines git strips anyway.
+body=$(grep -v '^#' "$msg_file")
+
+if printf '%s\n' "$body" | grep -Eiq \
+  -e '^[[:space:]]*co-authored-by:.*(claude|anthropic|openai|chatgpt|codex|gpt-|gemini|copilot|cursor|aider|opencode|goose|devin|noreply@anthropic)' \
+  -e 'generated (with|by) .*(claude|anthropic|openai|codex|gemini|copilot|chatgpt| ai |an ai)' \
+  -e '🤖'; then
+  echo "commit-msg: AI attribution is not allowed in commit messages (see AGENTS.md §4.1)." >&2
+  echo "Remove the Co-Authored-By / 'Generated with' / robot lines and try again." >&2
+  exit 1
+fi
+exit 0
