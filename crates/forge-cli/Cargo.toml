@@ -1,0 +1,16 @@
+[package]
+name = "forge-cli"
+description = "The forge command-line client (attach, ls, run, policy check)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "forge"
+path = "src/main.rs"
+
+[lints]
+workspace = true
