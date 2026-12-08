@@ -1,8 +1,31 @@
 //! `forged`: The Forge daemon: owns PTYs, terminal state, agents, git, storage and policy.
+//!
+//! Environment:
+//! - `FORGE_RUNTIME_DIR`: directory for the socket, token and lock (tests, dev).
+//! - `FORGE_DATA_DIR`: directory for logs and UI state.
+//! - `FORGE_LOG`: log filter, e.g. `info` or `forged=debug,info` (default `info`).
+//! - `FORGE_LOG_STDERR=1`: also log to stderr (always on in debug builds).
+//!
+//! On success one JSON line (`DaemonReady`) is printed to stdout.
 
+mod conn;
+mod paths;
+mod server;
+mod session_mgr;
+mod sys;
+mod ui_state;
+
+use std::io::Write;
 use std::process::ExitCode;
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+use forge_protocol::PROTOCOL_VERSION;
+use forge_protocol::system::DaemonReady;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::{Layer, fmt};
+
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 const BIN_NAME: &str = "forged";
 
 /// Outcome of parsing the command line.
@@ -23,23 +46,121 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Command {
     }
 }
 
+const HELP: &str = "\
+Usage: forged [--version | --help]
+
+Runs the Forge daemon in the foreground.
+
+Environment:
+  FORGE_RUNTIME_DIR   socket/token/lock directory (default: per-user runtime dir)
+  FORGE_DATA_DIR      logs and UI state (default: per-user data dir, or
+                      $FORGE_RUNTIME_DIR/data when FORGE_RUNTIME_DIR is set)
+  FORGE_LOG           log filter, e.g. info or forged=debug (default: info)
+  FORGE_LOG_STDERR=1  also log to stderr (always on in debug builds)";
+
 fn main() -> ExitCode {
+    // Before anything else (logging, tokio, threads): drop descriptors leaked
+    // by the parent process.
+    sys::close_inherited_fds();
     match parse_args(std::env::args().skip(1)) {
         Command::Version => {
             println!("{BIN_NAME} {VERSION}");
             ExitCode::SUCCESS
         }
         Command::Help => {
-            println!("{BIN_NAME} {VERSION}\n\nUsage: {BIN_NAME} [--version | --help]");
+            println!("{BIN_NAME} {VERSION}\n\n{HELP}");
             ExitCode::SUCCESS
         }
-        // Skeleton: nothing to run yet.
-        Command::Run => ExitCode::SUCCESS,
+        Command::Run => match run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{BIN_NAME}: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Unknown(arg) => {
             eprintln!("{BIN_NAME}: unknown argument '{arg}' (try --help)");
             ExitCode::from(2)
         }
     }
+}
+
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+fn init_logging(
+    log_dir: &std::path::Path,
+) -> Result<tracing_appender::non_blocking::WorkerGuard, BoxError> {
+    paths::ensure_private_dir(log_dir)?;
+    let filter: Targets = std::env::var("FORGE_LOG")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| Targets::new().with_default(tracing::Level::INFO));
+    let (file_writer, guard) =
+        tracing_appender::non_blocking(tracing_appender::rolling::never(log_dir, "forged.log"));
+    let to_stderr =
+        cfg!(debug_assertions) || std::env::var_os("FORGE_LOG_STDERR").is_some_and(|v| v == "1");
+    let stderr = to_stderr.then(|| {
+        fmt::layer()
+            .with_writer(std::io::stderr)
+            .with_filter(filter.clone())
+    });
+    tracing_subscriber::registry()
+        .with(
+            fmt::layer()
+                .with_ansi(false)
+                .with_writer(file_writer)
+                .with_filter(filter),
+        )
+        .with(stderr)
+        .try_init()?;
+    Ok(guard)
+}
+
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (Ok(mut term), Ok(mut int)) = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    ) else {
+        tracing::warn!("cannot install signal handlers; running until killed");
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = int.recv() => {}
+    }
+}
+
+fn run() -> Result<(), BoxError> {
+    let paths = paths::Paths::resolve(&paths::Inputs::from_env())?;
+    // Vet a user-supplied data dir before the log dir is created inside it.
+    paths::prepare_dir(&paths.data_dir, paths.data_dir_from_user)
+        .map_err(|e| format!("data dir: {e}"))?;
+    let _guard = init_logging(&paths.log_dir)?;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async move {
+        let server = server::Server::start(paths).await?;
+        let ready = DaemonReady {
+            event: "ready".to_owned(),
+            socket_path: server.paths.socket.display().to_string(),
+            token_path: server.paths.token.display().to_string(),
+            pid: std::process::id(),
+            protocol_version: PROTOCOL_VERSION,
+            daemon_version: VERSION.to_owned(),
+        };
+        tracing::info!(socket = %ready.socket_path, data = %server.paths.data_dir.display(), "forged listening");
+        let mut stdout = std::io::stdout().lock();
+        writeln!(stdout, "{}", serde_json::to_string(&ready)?)?;
+        stdout.flush()?;
+        drop(stdout);
+        server.run(shutdown_signal()).await;
+        Ok::<(), BoxError>(())
+    })?;
+    // Don't wait for blocking PTY threads (they end when their sessions do).
+    rt.shutdown_background();
+    Ok(())
 }
 
 #[cfg(test)]
