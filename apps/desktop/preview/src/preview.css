@@ -1,0 +1,4 @@
+/* The app stylesheet, plus the renderer sources for Tailwind's class scan (the preview's Vite
+   root is preview/, not src/renderer/). */
+@import '../../src/renderer/src/index.css';
+@source '../../src/renderer/src';

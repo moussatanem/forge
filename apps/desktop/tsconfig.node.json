@@ -13,6 +13,7 @@
     "src/preload/**/*",
     "src/shared/**/*",
     "bench/vite.config.mts",
+    "preview/vite.config.mts",
     "vite-plugins/**/*"
   ]
 }
