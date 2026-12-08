@@ -1,0 +1,6 @@
+packages:
+  - apps/*
+  - packages/*
+
+# pnpm 10 blocks dependency lifecycle scripts by default; keep it that way.
+# Electron >= 45 downloads its binary lazily on first run (no postinstall needed).

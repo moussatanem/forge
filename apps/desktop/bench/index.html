@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
+    />
+    <title>Forge Spike A: renderer bench</title>
+    <style>
+      body {
+        margin: 0;
+        background: #0b0d10;
+        color: #cbd5e1;
+        font:
+          12px system-ui,
+          sans-serif;
+      }
+      #term {
+        width: 1100px;
+        height: 680px;
+        padding: 4px;
+      }
+      #out {
+        white-space: pre;
+        max-height: 80px;
+        overflow: auto;
+        margin: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <button id="run" type="button">Run</button>
+    <div id="term"></div>
+    <div id="out"></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

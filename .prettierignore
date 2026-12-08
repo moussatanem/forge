@@ -1,0 +1,15 @@
+# Prettier only formats the JS/TS workspace. Rust, plan files and generated output are excluded.
+node_modules/
+dist/
+out/
+release/
+.vite/
+target/
+crates/
+pnpm-lock.yaml
+plan.md
+master-prompt.md
+.claude/
+*.md
+apps/desktop/bench/results/
+apps/desktop/bench/dist/

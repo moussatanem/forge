@@ -1,0 +1,178 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+  # Node major used in CI; root package.json requires >= 22.12.
+  NODE_VERSION: '22'
+
+jobs:
+  # Fast gate: formatting, lints and typechecks. Heavy jobs wait for this.
+  lint:
+    name: lint (fmt, clippy, typecheck, eslint, prettier)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # rust-toolchain.toml lists every release target; installing them all in each
+      # job is wasted time. Install the pinned channel with only what this job needs,
+      # then force it via RUSTUP_TOOLCHAIN (which makes rustup skip the toml).
+      - name: Install Rust toolchain (channel from rust-toolchain.toml)
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: cargo fmt
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        # version comes from "packageManager" in package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: typecheck
+        run: pnpm typecheck
+
+      - name: eslint
+        run: pnpm lint
+
+      - name: prettier
+        run: pnpm format:check
+
+  # Native test + build on every supported OS/arch.
+  test:
+    name: test (${{ matrix.name }})
+    needs: lint
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      # Sandbox tests fail (instead of skipping) when Landlock / sandbox-exec is unavailable.
+      FORGE_REQUIRE_SANDBOX: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-24.04
+            node: true
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            node: true
+          - name: macos-arm64
+            os: macos-latest
+            node: true
+            # clippy in `lint` only sees Linux cfgs; check macOS code paths here.
+            clippy: true
+            # Cross-compile check for x86_64 macOS (future universal binary).
+            cross-target: x86_64-apple-darwin
+          - name: macos-x64
+            # Native Intel runner so PTY/sandbox integration tests also run on x86_64 macOS.
+            # GitHub's standard Intel label; x86_64 macOS images are supported until ~Aug 2027.
+            os: macos-15-intel
+            node: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (channel from rust-toolchain.toml)
+        shell: bash
+        env:
+          CROSS_TARGET: ${{ matrix.cross-target }}
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          args=(--profile minimal --component clippy --no-self-update)
+          if [ -n "$CROSS_TARGET" ]; then args+=(--target "$CROSS_TARGET"); fi
+          rustup toolchain install "$channel" "${args[@]}"
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test-${{ matrix.name }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Sandbox capabilities (diagnostics)
+        shell: bash
+        run: |
+          uname -a
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            echo "Active LSMs: $(sudo cat /sys/kernel/security/lsm 2>/dev/null || echo unknown)"
+          else
+            sw_vers
+            command -v sandbox-exec || echo "sandbox-exec not found"
+          fi
+
+      - name: cargo clippy (native cfgs)
+        if: matrix.clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace --locked
+
+      - name: cargo build (release)
+        run: cargo build --release --locked -p forged -p forge-cli
+
+      - name: cargo build (cross ${{ matrix.cross-target }})
+        if: matrix.cross-target
+        run: cargo build --release --locked -p forged -p forge-cli --target ${{ matrix.cross-target }}
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: matrix.node
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: pnpm install
+        if: matrix.node
+        run: pnpm install --frozen-lockfile
+
+      - name: pnpm test
+        if: matrix.node
+        run: pnpm test
+
+      - name: pnpm build
+        if: matrix.node
+        run: pnpm build
