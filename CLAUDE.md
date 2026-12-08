@@ -12,15 +12,17 @@ not do large implementation work itself.
 ### Orchestrator workflow (every non-trivial task)
 
 1. **Load context**: read `plan.md`, find the current phase and the next unchecked task.
-2. **Plan**: for anything touching more than one area or more than ~50 lines, delegate design to
-   the `architect` subagent first and get a short plan (files, interfaces, tests).
+2. **Plan**: delegate design to the `architect` subagent only when the task adds or changes an
+   interface, a protocol method, a data model or needs a decision entry (`D-NNN`). Otherwise
+   write the short plan (files, interfaces, tests) yourself and go straight to delegation.
 3. **Split** the work into subtasks that each belong to exactly one area (table below).
 4. **Delegate** each subtask to its subagent. Run **independent subtasks in parallel** (several
    Agent calls in one message). Run dependent ones in order (e.g. `forge-protocol` changes
    before UI work that uses them).
 5. **Integrate**: check the pieces fit (build, generated types, protocol versions).
-6. **Verify**: always run the `reviewer` subagent on the combined change before reporting done
-   or committing. Fix what it finds by delegating back to the owning subagent.
+6. **Verify**: run the `reviewer` subagent once per batch of tasks (before a commit or at the
+   end of a phase), not after every task. Fix what it finds by delegating back to the owning
+   subagent. **See "v1 fast track" below: review is currently suspended.**
 7. **Record**: the orchestrator (only) ticks tasks and updates the Progress / Decision logs in
    `plan.md`, then commits if the human asked.
 
@@ -43,14 +45,30 @@ Trivial edits (typo, one-line config, renaming) may be done directly without del
 - Stay inside your area. If a change is needed elsewhere, report it instead of making it.
 - Never commit, never edit `plan.md`. Report back: files changed, tests added/run (with
   results), open issues, follow-ups for other areas.
+- Run checks scoped to what you changed only (`cargo test -p <crate>`,
+  `cargo clippy -p <crate> --all-targets -- -D warnings`, the desktop package's
+  `pnpm typecheck` / tests). Full-workspace runs are for the reviewer or the orchestrator.
 - Briefs from the orchestrator must be self-contained: goal, relevant `plan.md` section, files,
   interfaces to respect, acceptance criteria.
+
+## v1 fast track (temporary, human-approved bypass)
+
+Until v1 ships, speed beats ceremony:
+
+- **Do not run the `reviewer` subagent.** Step 6 above is skipped.
+- Instead, before reporting a batch done or committing, the orchestrator itself runs one
+  full-workspace gate: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo test`, and in `apps/desktop` `pnpm typecheck` + `pnpm test`. Red means fix, not commit.
+- Still in force: everything in `AGENTS.md` §1–§5 (no AI attribution, never commit `plan.md`,
+  cross-platform parity, tests with features, safety rules).
+- Remove this section and resume reviews when the human says v1 is done or asks for review.
 
 ## Committing (orchestrator only, when the human asks)
 
 Follow `AGENTS.md` §4. Concretely:
 
-1. Reviewer has passed the change; fmt/clippy/tests/typecheck/lint are green.
+1. Reviewer has passed the change (or, under the v1 fast track, the orchestrator's gate);
+   fmt/clippy/tests/typecheck/lint are green.
 2. Make sure the hook is active: `git config core.hooksPath .githooks`.
 3. Stage explicit paths only, then check `git diff --staged --stat` and `git status`: `plan.md`,
    `master-prompt.md`, `.env*`, `.claude/settings.local.json` and build output must not appear.
