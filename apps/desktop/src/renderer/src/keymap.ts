@@ -16,6 +16,17 @@ export type CommandId =
   | 'pane.focusNext'
   | 'pane.focusPrev'
   | 'pane.reattach'
+  | 'view.terminals'
+  | 'view.agents'
+  | 'view.inbox'
+  | 'agent.new'
+  | 'agent.interrupt'
+  | 'agent.toggleView'
+  | 'agent.remove'
+  | 'inbox.allowOnce'
+  | 'inbox.allowAlways'
+  | 'inbox.reject'
+  | 'inbox.goToAgent'
   | 'window.reload'
   | 'window.toggleDevTools';
 
@@ -51,6 +62,49 @@ export const KEYMAP: readonly KeymapEntry[] = [
     id: 'pane.reattach',
     title: 'Reattach or Retry Pane',
     keys: { mac: 'Cmd+Shift+A', linux: 'Ctrl+Shift+A' },
+  },
+  {
+    id: 'view.terminals',
+    title: 'Show Terminals',
+    keys: { mac: 'Cmd+1', linux: 'Ctrl+Shift+1' },
+  },
+  { id: 'view.agents', title: 'Show Agents', keys: { mac: 'Cmd+2', linux: 'Ctrl+Shift+2' } },
+  { id: 'view.inbox', title: 'Show Inbox', keys: { mac: 'Cmd+3', linux: 'Ctrl+Shift+3' } },
+  { id: 'agent.new', title: 'New Agent', keys: { mac: 'Cmd+Shift+N', linux: 'Ctrl+Shift+N' } },
+  {
+    id: 'agent.interrupt',
+    title: 'Interrupt Focused Agent',
+    keys: { mac: 'Cmd+.', linux: 'Ctrl+Shift+.' },
+  },
+  {
+    id: 'agent.toggleView',
+    title: 'Agent: Toggle Terminal / Activity',
+    keys: { mac: 'Cmd+Shift+J', linux: 'Ctrl+Shift+J' },
+  },
+  {
+    id: 'agent.remove',
+    title: 'Remove Focused Agent',
+    keys: { mac: 'Cmd+Shift+Backspace', linux: 'Ctrl+Shift+Backspace' },
+  },
+  {
+    id: 'inbox.allowOnce',
+    title: 'Inbox: Allow Once',
+    keys: { mac: 'Cmd+Shift+Y', linux: 'Ctrl+Shift+Y' },
+  },
+  {
+    id: 'inbox.allowAlways',
+    title: 'Inbox: Always Allow',
+    keys: { mac: 'Cmd+Alt+Shift+Y', linux: 'Ctrl+Alt+Shift+Y' },
+  },
+  {
+    id: 'inbox.reject',
+    title: 'Inbox: Reject',
+    keys: { mac: 'Cmd+Shift+X', linux: 'Ctrl+Shift+X' },
+  },
+  {
+    id: 'inbox.goToAgent',
+    title: 'Inbox: Go to Agent',
+    keys: { mac: 'Cmd+Shift+G', linux: 'Ctrl+Shift+G' },
   },
   {
     id: 'window.reload',

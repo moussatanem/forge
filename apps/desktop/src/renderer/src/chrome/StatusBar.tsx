@@ -1,6 +1,7 @@
 import type { ConnectionStatus } from '../../../shared/bridge';
 import { formatVersions } from '../format';
-import { useApp } from '../store/app';
+import { useAgents } from '../store/agents';
+import { isUserSession, useApp } from '../store/app';
 import { useLayout } from '../store/layout';
 
 const LABEL: Readonly<Record<ConnectionStatus, string>> = {
@@ -21,7 +22,8 @@ const DOT: Readonly<Record<ConnectionStatus, string>> = {
 
 export function StatusBar(): React.JSX.Element {
   const conn = useApp((s) => s.connection);
-  const sessionCount = useApp((s) => Object.keys(s.sessions).length);
+  const sessionCount = useApp((s) => Object.values(s.sessions).filter(isUserSession).length);
+  const agentCount = useAgents((s) => Object.keys(s.agents).length);
   const notice = useApp((s) => s.notice);
   const tabCount = useLayout((s) => s.layout.tabs.length);
   return (
@@ -43,6 +45,7 @@ export function StatusBar(): React.JSX.Element {
       <span className="ml-auto tabular-nums">
         {tabCount} {tabCount === 1 ? 'tab' : 'tabs'} · {sessionCount}{' '}
         {sessionCount === 1 ? 'session' : 'sessions'}
+        {agentCount > 0 && ` · ${String(agentCount)} ${agentCount === 1 ? 'agent' : 'agents'}`}
       </span>
     </footer>
   );

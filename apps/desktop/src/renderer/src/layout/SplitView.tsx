@@ -1,5 +1,6 @@
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { useLayout } from '../store/layout';
+import { AgentPane } from '../agents/AgentPane';
 import { TerminalView } from '../terminal/TerminalView';
 import { setRatio, updateTabRoot, type LayoutNode } from './tree';
 
@@ -10,8 +11,18 @@ interface Props {
   readonly multi: boolean;
 }
 
-/** Renders a split tree: panes are terminals, splits are resizable two-panel groups. */
+/** Renders a split tree: panes are terminals or agent details, splits are resizable two-panel groups. */
 export function SplitView({ tabId, node, focusedPaneId, multi }: Props): React.JSX.Element {
+  if (node.type === 'pane' && node.kind === 'agent') {
+    return (
+      <AgentPane
+        paneId={node.id}
+        agentId={node.agentId}
+        focused={node.id === focusedPaneId}
+        showFocus={multi}
+      />
+    );
+  }
   if (node.type === 'pane') {
     return (
       <TerminalView

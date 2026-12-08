@@ -41,3 +41,41 @@ describe('applySessionEvent', () => {
     expect(applySessionEvent(s, { kind: 'sessionExited', id: 'x' })).toBe(s);
   });
 });
+
+describe('agent-owned sessions', () => {
+  it('are not user sessions, so they never restore into plain panes', async () => {
+    const { userSessionIds, isUserSession } = await import('./app');
+    const { reconcileSessions } = await import('../layout/tree');
+    const owned: SessionInfo = { ...info, id: 's-agent', owner: 'agent-1' };
+    expect(isUserSession(info)).toBe(true);
+    expect(isUserSession(owned)).toBe(false);
+    const live = userSessionIds([info, owned]);
+    expect([...live]).toEqual(['s1']);
+    // A stale layout that shows the agent's session in a plain pane gets a fresh shell instead.
+    const layout = {
+      tabs: [
+        {
+          id: 't1',
+          focusedPaneId: 'p1',
+          root: {
+            type: 'split' as const,
+            id: 'x',
+            direction: 'row' as const,
+            ratio: 0.5,
+            first: { type: 'pane' as const, id: 'p1', sessionId: 's1' },
+            second: { type: 'pane' as const, id: 'p2', sessionId: 's-agent' },
+          },
+        },
+      ],
+      activeTabId: 't1',
+    };
+    const next = reconcileSessions(layout, live);
+    const root = next.tabs[0]?.root;
+    expect(root?.type === 'split' && root.first).toEqual({
+      type: 'pane',
+      id: 'p1',
+      sessionId: 's1',
+    });
+    expect(root?.type === 'split' && root.second).toEqual({ type: 'pane', id: 'p2' });
+  });
+});

@@ -86,6 +86,9 @@ function fakeBridge(): ForgeBridge & { emit(channel: number, text: string): void
     },
     onConnection: () => () => undefined,
     toggleDevTools: () => undefined,
+    pickDirectory: () => Promise.resolve(null),
+    createScratchDir: () => Promise.resolve('/tmp/scratch'),
+    notify: () => undefined,
     emit(channel, text) {
       for (const cb of listeners.get(channel) ?? []) cb(new TextEncoder().encode(text));
     },
@@ -124,7 +127,7 @@ function pressEnter(pane: InstanceType<typeof PaneTerminal>): void {
   (pane as unknown as { input(d: string): void }).input('\r');
 }
 
-function setup(sessionId: string | null = 's1'): Setup {
+function setup(sessionId: string | null = 's1', owned = false): Setup {
   const statuses: PaneStatus[] = [];
   const notices: (string | null)[] = [];
   const sessions: (string | undefined)[] = [];
@@ -138,7 +141,7 @@ function setup(sessionId: string | null = 's1'): Setup {
     sessionInfo: () => undefined,
   };
   const bridge = fakeBridge();
-  const pane = new PaneTerminal('p1', sessionId ?? undefined, hooks, bridge);
+  const pane = new PaneTerminal('p1', sessionId ?? undefined, hooks, bridge, owned);
   pane.mount({ appendChild: () => undefined } as unknown as HTMLElement);
   pane.sync({ status: 'ready', epoch: 1 });
   const term = fakes.terms[fakes.terms.length - 1];
@@ -350,6 +353,36 @@ describe('PaneTerminal failed start', () => {
     expect(methods()).toEqual(['session.create', 'session.create', 'session.attach']);
     expect(sessions).toEqual(['s2']);
     expect(statuses.at(-1)).toEqual({ kind: 'running' });
+  });
+});
+
+describe('PaneTerminal owned by an agent', () => {
+  it('attaches to the agent session and forwards typing to it', async () => {
+    const { pane, bridge } = setup('agent-s', true);
+    await flush();
+    expect(fakes.call.mock.calls).toEqual([['session.attach', { id: 'agent-s' }]]);
+    (pane as unknown as { input(d: string): void }).input('y\r');
+    expect(bridge.writes).toHaveBeenCalledWith(1, 'y\r');
+  });
+
+  it('never starts or restarts a session, and never closes it', async () => {
+    const { pane, statuses } = setup('agent-s', true);
+    await flush();
+    pane.sessionEnded('agent-s', 0);
+    pressEnter(pane);
+    await flush();
+    pane.dispose(true);
+    await flush();
+    expect(methods()).toEqual(['session.attach', 'session.detach']);
+    expect(statuses.at(-1)).toEqual({ kind: 'exited', code: 0 });
+  });
+
+  it('shows the session as ended when it is gone, instead of starting a shell', async () => {
+    failNext('session.attach', new DaemonError(ErrorCode.SessionNotFound, 'gone'));
+    const { statuses } = setup('agent-s', true);
+    await flush();
+    expect(methods()).toEqual(['session.attach']);
+    expect(statuses.at(-1)).toEqual({ kind: 'exited' });
   });
 });
 

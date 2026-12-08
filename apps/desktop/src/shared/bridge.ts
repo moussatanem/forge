@@ -44,7 +44,7 @@ export interface ForgeBridge {
   readonly versions: ForgeVersions;
   /** Calls a daemon method. Main rejects methods outside the generated allowlist. */
   rpc<M extends MethodName>(method: M, params: MethodParams<M>): Promise<RpcOutcome<M>>;
-  /** Daemon events (topic `sessions`, subscribed by main). */
+  /** Daemon events (topics `sessions`, `agents` and `inbox`, subscribed by main). */
   onEvent(cb: (event: Event) => void): Unsubscribe;
   /** Sends input on a PTY channel obtained from `session.attach`. */
   write(channel: number, data: string | Uint8Array): void;
@@ -54,6 +54,27 @@ export interface ForgeBridge {
   onConnection(cb: (state: ConnectionState) => void): Unsubscribe;
   /** Opens or closes devtools. Ignored in packaged builds. */
   toggleDevTools(): void;
+  /**
+   * Native folder picker. Resolves to the chosen absolute path, or null when cancelled (always
+   * null in headless/e2e runs, which never show a window).
+   */
+  pickDirectory(defaultPath?: string): Promise<string | null>;
+  /**
+   * Creates a fresh, empty directory under the system temp dir (for the Demo agent, so it never
+   * points at a real project by accident) and resolves to its absolute path.
+   */
+  createScratchDir(): Promise<string>;
+  /**
+   * Shows a desktop notification if the window is not focused. Ignored in headless/e2e runs.
+   * Clicking it brings the window to the front.
+   */
+  notify(note: DesktopNote): void;
+}
+
+/** A desktop notification request (plain text, length-capped by main). */
+export interface DesktopNote {
+  readonly title: string;
+  readonly body: string;
 }
 
 /** Key under which the bridge is exposed in the renderer's main world. */
@@ -68,4 +89,7 @@ export const IpcChannel = {
   Connection: 'forge:connection',
   ConnectionGet: 'forge:connection:get',
   ToggleDevTools: 'forge:devtools:toggle',
+  PickDirectory: 'forge:os:pick-directory',
+  CreateScratchDir: 'forge:os:scratch-dir',
+  Notify: 'forge:os:notify',
 } as const;
