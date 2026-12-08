@@ -1,0 +1,31 @@
+{
+  "frames": [
+    {
+      "name": "rpc ping",
+      "kind": 0,
+      "text": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"system.ping\",\"params\":{}}",
+      "hex": "000000003b7b226a736f6e727063223a22322e30222c226964223a322c226d6574686f64223a2273797374656d2e70696e67222c22706172616d73223a7b7d7d"
+    },
+    {
+      "name": "pty output",
+      "kind": 1,
+      "channel": 1,
+      "dataHex": "68690d0a",
+      "hex": "01000000080000000168690d0a"
+    },
+    {
+      "name": "pty input empty",
+      "kind": 2,
+      "channel": 4294967295,
+      "dataHex": "",
+      "hex": "0200000004ffffffff"
+    },
+    {
+      "name": "pty output utf8 + escapes",
+      "kind": 1,
+      "channel": 258,
+      "dataHex": "1b5b33316de29c931b5b306d",
+      "hex": "0100000010000001021b5b33316de29c931b5b306d"
+    }
+  ]
+}

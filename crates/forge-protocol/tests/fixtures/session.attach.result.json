@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 5,
+  "result": {
+    "channel": 1,
+    "size": {
+      "cols": 120,
+      "rows": 32
+    }
+  }
+}

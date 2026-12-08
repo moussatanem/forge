@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "protocolVersion": 1,
+    "daemonVersion": "0.0.0",
+    "capabilities": [
+      "session.binaryFrames",
+      "ui.state"
+    ]
+  }
+}

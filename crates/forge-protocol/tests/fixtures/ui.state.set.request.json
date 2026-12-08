@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": "set-1",
+  "method": "ui.state.set",
+  "params": {
+    "key": "layout",
+    "value": {
+      "version": 1,
+      "tabs": []
+    }
+  }
+}
