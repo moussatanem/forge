@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": 45,
+  "method": "workspace.worktrees.create",
+  "params": {
+    "project": "/home/user/project",
+    "name": "Fix login",
+    "base": "origin/main"
+  }
+}

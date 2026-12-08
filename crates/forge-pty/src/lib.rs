@@ -8,6 +8,8 @@
 //! This is deliberately small; Phase 1 redesigns it (sessions, process groups, signals,
 //! headless terminal state).
 
+pub mod osc133;
+
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;

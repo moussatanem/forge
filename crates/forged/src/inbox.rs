@@ -190,13 +190,26 @@ const ALLOWED: InboxOutcome = InboxOutcome::Decision {
     decision: InboxDecision::AllowOnce,
 };
 
+/// Told about every resolved item (the flight recorder). Called with the
+/// inbox lock held: must not block or call back into the inbox.
+pub(crate) type ResolvedObserver = Arc<dyn Fn(&InboxItem, &InboxResolution) + Send + Sync>;
+
 /// Pending inbox items. Events go out on the `inbox` topic while the lock is
 /// held, so they are ordered like the state changes.
-#[derive(Debug)]
 pub(crate) struct Inbox {
     gate: Arc<dyn ApprovalGate>,
     items: Mutex<HashMap<InboxItemId, Pending>>,
     events: broadcast::Sender<Event>,
+    observer: std::sync::OnceLock<ResolvedObserver>,
+}
+
+impl std::fmt::Debug for Inbox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Inbox")
+            .field("gate", &self.gate)
+            .field("items", &lock(&self.items).len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Inbox {
@@ -205,12 +218,27 @@ impl Inbox {
             gate,
             items: Mutex::new(HashMap::new()),
             events,
+            observer: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Sets the observer of resolved items (once).
+    pub(crate) fn set_observer(&self, f: ResolvedObserver) {
+        let _ = self.observer.set(f);
     }
 
     fn publish(&self, event: Event) {
         // No subscribers is fine.
         let _ = self.events.send(event);
+    }
+
+    /// Publishes the resolution of `item` and tells the observer.
+    fn resolve(&self, item: &InboxItem, outcome: InboxOutcome, by: InboxResolvedBy) {
+        let ev = resolved(item.id.clone(), outcome, by);
+        if let (Some(f), Event::InboxItemResolved { resolution, .. }) = (self.observer.get(), &ev) {
+            f(item, resolution);
+        }
+        self.publish(ev);
     }
 
     /// A new permission request (`item.kind` = permission; `input_digest`
@@ -241,10 +269,9 @@ impl Inbox {
                     req,
                     option_id: opt.option_id.clone(),
                 };
-                let id = item.id.clone();
-                tracing::info!(item = %id, agent = %item.agent_id, "permission allowed by rule");
-                self.publish(Event::InboxItemAdded { item });
-                self.publish(resolved(id, ALLOWED, InboxResolvedBy::Rule));
+                tracing::info!(item = %item.id, agent = %item.agent_id, "permission allowed by rule");
+                self.publish(Event::InboxItemAdded { item: item.clone() });
+                self.resolve(&item, ALLOWED, InboxResolvedBy::Rule);
                 return Some(answer);
             }
             tracing::warn!(item = %item.id, "rule matched but the harness offers no allow option; asking");
@@ -354,11 +381,11 @@ impl Inbox {
         let Some(pending) = items.remove(item_id) else {
             return Err(invalid_state(format!("no pending inbox item {item_id}")));
         };
-        self.publish(resolved(
-            item_id.clone(),
+        self.resolve(
+            &pending.item,
             InboxOutcome::Decision { decision },
             InboxResolvedBy::User,
-        ));
+        );
         let mut answers = vec![first];
         if decision == InboxDecision::AllowAlways
             && let Some(key) = &pending.key
@@ -378,7 +405,7 @@ impl Inbox {
                         option_id: opt.option_id.clone(),
                     });
                 }
-                self.publish(resolved(id, ALLOWED, InboxResolvedBy::Rule));
+                self.resolve(&p.item, ALLOWED, InboxResolvedBy::Rule);
             }
         }
         Ok(answers)
@@ -396,12 +423,9 @@ impl Inbox {
             .map(|p| p.item.id.clone());
         match id {
             Some(id) => {
-                items.remove(&id);
-                self.publish(resolved(
-                    id,
-                    InboxOutcome::Cancelled,
-                    InboxResolvedBy::Cancel,
-                ));
+                if let Some(p) = items.remove(&id) {
+                    self.resolve(&p.item, InboxOutcome::Cancelled, InboxResolvedBy::Cancel);
+                }
                 true
             }
             None => false,
@@ -418,12 +442,9 @@ impl Inbox {
             .map(|p| p.item.id.clone())
             .collect();
         for id in &ids {
-            items.remove(id);
-            self.publish(resolved(
-                id.clone(),
-                InboxOutcome::Cancelled,
-                InboxResolvedBy::Cancel,
-            ));
+            if let Some(p) = items.remove(id) {
+                self.resolve(&p.item, InboxOutcome::Cancelled, InboxResolvedBy::Cancel);
+            }
         }
         ids.len()
     }
@@ -439,12 +460,9 @@ impl Inbox {
             .collect();
         ids.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         for (_, id) in &ids {
-            items.remove(id);
-            self.publish(resolved(
-                id.clone(),
-                InboxOutcome::Cancelled,
-                InboxResolvedBy::Cancel,
-            ));
+            if let Some(p) = items.remove(id) {
+                self.resolve(&p.item, InboxOutcome::Cancelled, InboxResolvedBy::Cancel);
+            }
         }
         ids.len()
     }

@@ -21,17 +21,21 @@ pub(crate) enum Scenario {
     Slow,
     /// Echoes each prompt and remembers earlier turns of the session.
     MultiTurn,
+    /// Many small numbered edits under [`LONG_DIR`] (`steps=N`, default
+    /// [`LONG_DEFAULT_STEPS`]); used by the flight recorder tests.
+    Long,
 }
 
 impl Scenario {
     /// Every scenario, in documentation order.
-    pub(crate) const ALL: [Scenario; 6] = [
+    pub(crate) const ALL: [Scenario; 7] = [
         Scenario::Demo,
         Scenario::Permission,
         Scenario::Cancel,
         Scenario::Error,
         Scenario::Slow,
         Scenario::MultiTurn,
+        Scenario::Long,
     ];
 
     /// Canonical name, as accepted by `--scenario` and prompt keywords.
@@ -43,6 +47,7 @@ impl Scenario {
             Scenario::Error => "error",
             Scenario::Slow => "slow",
             Scenario::MultiTurn => "multi-turn",
+            Scenario::Long => "long",
         }
     }
 
@@ -64,7 +69,9 @@ impl Scenario {
     /// A prompt selects a scenario when it is exactly a scenario name
     /// (`cancel`) or contains a `#name` token (`please #cancel this`). Plain
     /// words inside a sentence do not count, so "fix the error" typed at the
-    /// Demo agent does not crash it.
+    /// Demo agent does not crash it. With several tokens the **last** one
+    /// wins: a fork primer may quote earlier prompts, and the instruction
+    /// that follows it is what counts.
     pub(crate) fn from_prompt(prompt: &str) -> Option<Scenario> {
         if let Some(sc) = Scenario::parse(prompt)
             && !prompt.trim().contains(char::is_whitespace)
@@ -75,7 +82,55 @@ impl Scenario {
             .split_whitespace()
             .filter_map(|tok| tok.strip_prefix('#'))
             .map(|tok| tok.trim_end_matches(|c: char| c.is_ascii_punctuation() && c != '-'))
-            .find_map(Scenario::parse)
+            .filter_map(Scenario::parse)
+            .next_back()
+    }
+}
+
+/// Who the fake agent pretends to be (`--persona`). Only changes file names,
+/// log prefixes and the first reply, so tests can tell two agents apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Persona {
+    /// The Demo agent.
+    #[default]
+    Default,
+    /// A second agent (`demo-alt`): writes `alt-NN.txt`, prefixes log lines
+    /// with `alt:` and echoes the primer of its first prompt.
+    Alt,
+}
+
+impl Persona {
+    /// Canonical name, as accepted by `--persona`.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Persona::Default => "default",
+            Persona::Alt => "alt",
+        }
+    }
+
+    /// Parses a persona name.
+    pub(crate) fn parse(s: &str) -> Option<Persona> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "default" | "demo" => Some(Persona::Default),
+            "alt" => Some(Persona::Alt),
+            _ => None,
+        }
+    }
+
+    /// File name prefix of the long scenario's step files.
+    fn file_prefix(self) -> &'static str {
+        match self {
+            Persona::Default => LONG_STEP_PREFIX,
+            Persona::Alt => LONG_ALT_PREFIX,
+        }
+    }
+
+    /// Prefix of the long scenario's log lines.
+    fn log_prefix(self) -> &'static str {
+        match self {
+            Persona::Default => "",
+            Persona::Alt => "alt: ",
+        }
     }
 }
 
@@ -97,13 +152,16 @@ pub(crate) enum Step {
     Chunk(String),
     /// Stream one thought chunk.
     Thought(String),
+    /// Wait `ms` milliseconds whatever the speed factor, even at speed 0
+    /// (the long scenario's per-step floor).
+    Floor(u64),
     /// Announce a tool call in progress.
     ToolStart {
-        id: &'static str,
+        id: String,
         title: String,
         kind: ToolKind,
         /// Paths relative to the session cwd.
-        locations: Vec<&'static str>,
+        locations: Vec<String>,
     },
     /// Finish a tool call with a status and optional text output.
     ToolDone {
@@ -118,6 +176,15 @@ pub(crate) enum Step {
         id: &'static str,
         rel: &'static str,
         content: String,
+    },
+    /// One long-scenario edit on tool call `id`: create `rel` (never
+    /// overwriting), append `log_line` to `log_rel`, then report both diffs.
+    LongWrite {
+        id: String,
+        rel: String,
+        content: String,
+        log_rel: String,
+        log_line: String,
     },
     /// Ask the client for permission to run `command`, then play one branch.
     Ask {
@@ -145,6 +212,157 @@ pub(crate) struct TurnCtx<'a> {
     pub(crate) prompt: &'a str,
     /// Prompts of earlier turns, oldest first.
     pub(crate) history: &'a [String],
+    /// Persona of the process.
+    pub(crate) persona: Persona,
+    /// Number of the first long-scenario step of this turn (one past the
+    /// highest step file already in [`LONG_DIR`]).
+    pub(crate) long_next: u32,
+}
+
+/// Directory (relative to the session cwd) the long scenario writes in.
+pub(crate) const LONG_DIR: &str = "forge-long";
+/// Log file the long scenario appends one line per step to.
+pub(crate) const LONG_LOG: &str = "forge-long/log.md";
+/// Steps of the long scenario when the prompt has no `steps=N`.
+pub(crate) const LONG_DEFAULT_STEPS: u32 = 20;
+/// Upper bound for `steps=N`.
+pub(crate) const LONG_MAX_STEPS: u32 = 500;
+/// Fixed pause per long step, applied even at speed 0, so every step has
+/// its own distinct time and a recorder sees them one by one.
+pub(crate) const LONG_FLOOR_MS: u64 = 200;
+const LONG_STEP_PREFIX: &str = "step-";
+const LONG_ALT_PREFIX: &str = "alt-";
+
+/// `steps=N` from a prompt (last occurrence wins), clamped to
+/// `1..=LONG_MAX_STEPS`; [`LONG_DEFAULT_STEPS`] when absent or invalid.
+pub(crate) fn long_steps(prompt: &str) -> u32 {
+    prompt
+        .split_whitespace()
+        .filter_map(|tok| tok.strip_prefix("steps="))
+        .filter_map(|v| {
+            v.trim_end_matches(|c: char| c.is_ascii_punctuation())
+                .parse::<u32>()
+                .ok()
+        })
+        .next_back()
+        .map_or(LONG_DEFAULT_STEPS, |n| n.clamp(1, LONG_MAX_STEPS))
+}
+
+/// Step number of a long-scenario file name (`step-07.txt`, `alt-12.txt`),
+/// whatever the persona that wrote it.
+pub(crate) fn long_file_number(name: &str) -> Option<u32> {
+    let rest = name
+        .strip_prefix(LONG_STEP_PREFIX)
+        .or_else(|| name.strip_prefix(LONG_ALT_PREFIX))?;
+    let digits = rest.strip_suffix(".txt")?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// One past the highest step number among `names` (1 when there is none):
+/// numbering continues from the files already present, so a rewound or
+/// forked worktree picks up where its files say it is.
+pub(crate) fn long_next_index<I, S>(names: I) -> u32
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    names
+        .into_iter()
+        .filter_map(|n| long_file_number(n.as_ref()))
+        .max()
+        .map_or(1, |n| n.saturating_add(1))
+}
+
+/// First step count in `text`: `step 8`, `Step #8`, `step-08`, `steps 8`
+/// (ASCII case-insensitive).
+pub(crate) fn step_count_in(text: &str) -> Option<u32> {
+    let lower = text.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(pos) = rest.find("step") {
+        let after = &rest[pos + 4..];
+        let after = after.strip_prefix('s').unwrap_or(after);
+        let after = after.trim_start_matches([' ', '#', '-', ':']);
+        let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+        if let Ok(n) = digits.parse() {
+            return Some(n);
+        }
+        rest = &rest[pos + 4..];
+    }
+    None
+}
+
+/// The reply of the `alt` persona to its first prompt: the first line of
+/// the prompt (a fork primer) and the step count it names.
+pub(crate) fn primer_echo(prompt: &str) -> String {
+    let first = prompt
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let step = step_count_in(first).or_else(|| step_count_in(prompt));
+    let mut out = format!("Primer: {first}\n");
+    match step {
+        Some(n) => out.push_str(&format!("Resuming from step {n}.\n")),
+        None => out.push_str("No step count in the primer.\n"),
+    }
+    out
+}
+
+/// The steps of the long scenario for `ctx`.
+fn long_script(ctx: TurnCtx<'_>) -> Vec<Step> {
+    let count = long_steps(ctx.prompt);
+    let first = ctx.long_next.max(1);
+    let mut s = Vec::new();
+    for n in first..first.saturating_add(count) {
+        let rel = format!("{LONG_DIR}/{}{n:02}.txt", ctx.persona.file_prefix());
+        let id = format!("long-{n:02}");
+        s.extend([
+            Step::Thought(format!("Step {n:02}: record progress in {rel}.")),
+            Step::Pause(100),
+            Step::ToolStart {
+                id: id.clone(),
+                title: format!("Write {rel}"),
+                kind: ToolKind::Edit,
+                locations: vec![rel.clone(), LONG_LOG.to_owned()],
+            },
+            Step::Pause(100),
+            Step::LongWrite {
+                id,
+                content: format!(
+                    "Step {n:02} written by the Forge Demo agent (persona {}).\n",
+                    ctx.persona.name()
+                ),
+                log_line: format!("{}step {n:02}: {rel}", ctx.persona.log_prefix()),
+                rel,
+                log_rel: LONG_LOG.to_owned(),
+            },
+            Step::Chunk(format!("Step {n:02} done.\n")),
+            Step::Floor(LONG_FLOOR_MS),
+        ]);
+    }
+    s
+}
+
+/// Builds the steps of one turn: the scenario the prompt selected (if any)
+/// or `default`, plus the persona's extras. The `alt` persona answers its
+/// first prompt with [`primer_echo`] and, unless that prompt selects a
+/// scenario, does nothing else on that turn.
+pub(crate) fn plan_turn(
+    selected: Option<Scenario>,
+    default: Scenario,
+    ctx: TurnCtx<'_>,
+) -> Vec<Step> {
+    if ctx.persona == Persona::Alt && ctx.turn == 1 {
+        let mut s = vec![Step::Chunk(primer_echo(ctx.prompt))];
+        if let Some(sc) = selected {
+            s.extend(script(sc, ctx));
+        }
+        return s;
+    }
+    script(selected.unwrap_or(default), ctx)
 }
 
 /// File the demo scenario writes in the session cwd.
@@ -194,10 +412,10 @@ pub(crate) fn script(scenario: Scenario, ctx: TurnCtx<'_>) -> Vec<Step> {
             ));
             s.extend([
                 Step::ToolStart {
-                    id: "read-1",
+                    id: "read-1".to_owned(),
                     title: "Read README.md".to_owned(),
                     kind: ToolKind::Read,
-                    locations: vec!["README.md"],
+                    locations: vec!["README.md".to_owned()],
                 },
                 Step::Pause(400),
                 Step::ReadFile {
@@ -207,10 +425,10 @@ pub(crate) fn script(scenario: Scenario, ctx: TurnCtx<'_>) -> Vec<Step> {
                 plan([Done, Doing, Todo]),
                 Step::Pause(200),
                 Step::ToolStart {
-                    id: "edit-1",
+                    id: "edit-1".to_owned(),
                     title: format!("Write {DEMO_FILE}"),
                     kind: ToolKind::Edit,
-                    locations: vec![DEMO_FILE],
+                    locations: vec![DEMO_FILE.to_owned()],
                 },
                 Step::Pause(400),
                 Step::WriteFile {
@@ -276,7 +494,7 @@ pub(crate) fn script(scenario: Scenario, ctx: TurnCtx<'_>) -> Vec<Step> {
         Scenario::Cancel => vec![
             Step::Chunk("Starting a long task; cancel me.\n".to_owned()),
             Step::ToolStart {
-                id: "long-1",
+                id: "long-1".to_owned(),
                 title: "Long-running task".to_owned(),
                 kind: ToolKind::Execute,
                 locations: vec![],
@@ -331,6 +549,7 @@ pub(crate) fn script(scenario: Scenario, ctx: TurnCtx<'_>) -> Vec<Step> {
                 },
             ]
         }
+        Scenario::Long => long_script(ctx),
     }
 }
 
@@ -343,6 +562,8 @@ mod tests {
             turn: 1,
             prompt,
             history: &[],
+            persona: Persona::Default,
+            long_next: 1,
         }
     }
 
@@ -381,7 +602,7 @@ mod tests {
         let trace: Vec<&str> = steps
             .iter()
             .filter_map(|s| match s {
-                Step::Pause(_) => None,
+                Step::Pause(_) | Step::Floor(_) => None,
                 Step::Plan(_) => Some("plan"),
                 Step::Chunk(_) => Some("chunk"),
                 Step::Thought(_) => Some("thought"),
@@ -392,7 +613,7 @@ mod tests {
                 }),
                 Step::ToolDone { .. } => Some("done"),
                 Step::ReadFile { .. } => Some("read"),
-                Step::WriteFile { .. } => Some("write"),
+                Step::WriteFile { .. } | Step::LongWrite { .. } => Some("write"),
                 Step::Ask { .. } => Some("ask"),
                 Step::Usage { .. } => Some("usage"),
                 Step::WaitForCancel { .. } => Some("wait"),
@@ -500,6 +721,8 @@ mod tests {
                 turn: 2,
                 prompt: "second",
                 history: &history,
+                persona: Persona::Default,
+                long_next: 1,
             },
         );
         let Some(Step::Chunk(text)) = steps.first() else {
@@ -515,5 +738,194 @@ mod tests {
         for sc in Scenario::ALL {
             assert!(!script(sc, ctx("x")).is_empty(), "{}", sc.name());
         }
+    }
+
+    #[test]
+    fn long_keyword_and_steps() {
+        assert_eq!(Scenario::from_prompt("#long steps=3"), Some(Scenario::Long));
+        assert_eq!(Scenario::from_prompt("long"), Some(Scenario::Long));
+        assert_eq!(long_steps("#long"), LONG_DEFAULT_STEPS);
+        assert_eq!(long_steps("#long steps=3"), 3);
+        assert_eq!(long_steps("steps=2 then #long steps=5."), 5);
+        assert_eq!(long_steps("#long steps=0"), 1);
+        assert_eq!(long_steps("#long steps=99999"), LONG_MAX_STEPS);
+        assert_eq!(long_steps("#long steps=abc"), LONG_DEFAULT_STEPS);
+        // The last `#name` token wins (a primer may quote earlier prompts).
+        assert_eq!(
+            Scenario::from_prompt("earlier: #cancel\nnow: #long steps=2"),
+            Some(Scenario::Long)
+        );
+    }
+
+    #[test]
+    fn long_shape_per_step() {
+        let steps = script(Scenario::Long, ctx("#long steps=3"));
+        let writes: Vec<(&String, &String, &String)> = steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::LongWrite {
+                    rel,
+                    log_rel,
+                    log_line,
+                    ..
+                } => Some((rel, log_rel, log_line)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(writes.len(), 3);
+        for (i, (rel, log_rel, line)) in writes.iter().enumerate() {
+            let n = i + 1;
+            assert_eq!(**rel, format!("forge-long/step-{n:02}.txt"));
+            assert_eq!(*log_rel, LONG_LOG);
+            assert_eq!(**line, format!("step {n:02}: forge-long/step-{n:02}.txt"));
+        }
+        // Per step: thought, edit tool call, write, message, fixed floor.
+        let trace: Vec<&str> = steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Thought(_) => Some("thought"),
+                Step::ToolStart {
+                    kind: ToolKind::Edit,
+                    ..
+                } => Some("start-edit"),
+                Step::LongWrite { .. } => Some("write"),
+                Step::Chunk(_) => Some("chunk"),
+                Step::Floor(ms) if *ms == LONG_FLOOR_MS => Some("floor"),
+                Step::Pause(_) => None,
+                _ => Some("other"),
+            })
+            .collect();
+        let one = ["thought", "start-edit", "write", "chunk", "floor"];
+        assert_eq!(trace, one.repeat(3));
+        // Tool call ids are unique and the start names both files.
+        let starts: Vec<(&String, &Vec<String>)> = steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::ToolStart { id, locations, .. } => Some((id, locations)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(starts[0].0, "long-01");
+        assert_eq!(starts[2].0, "long-03");
+        assert_eq!(
+            *starts[1].1,
+            ["forge-long/step-02.txt".to_owned(), LONG_LOG.to_owned()]
+        );
+    }
+
+    #[test]
+    fn long_numbering_continues() {
+        assert_eq!(long_next_index(Vec::<String>::new()), 1);
+        assert_eq!(
+            long_next_index(["log.md", "step-01.txt", "step-08.txt", "step-3.txt"]),
+            9
+        );
+        assert_eq!(long_next_index(["alt-12.txt", "step-08.txt"]), 13);
+        assert_eq!(
+            long_next_index(["step-.txt", "step-x1.txt", "alt-02.md", "other"]),
+            1
+        );
+        let c = TurnCtx {
+            long_next: 9,
+            ..ctx("#long steps=2")
+        };
+        let rels: Vec<String> = script(Scenario::Long, c)
+            .into_iter()
+            .filter_map(|s| match s {
+                Step::LongWrite { rel, .. } => Some(rel),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rels, ["forge-long/step-09.txt", "forge-long/step-10.txt"]);
+    }
+
+    #[test]
+    fn persona_alt_files_and_log_prefix() {
+        let c = TurnCtx {
+            turn: 2,
+            persona: Persona::Alt,
+            long_next: 9,
+            ..ctx("#long steps=1")
+        };
+        let w = plan_turn(Some(Scenario::Long), Scenario::Demo, c)
+            .into_iter()
+            .find_map(|s| match s {
+                Step::LongWrite { rel, log_line, .. } => Some((rel, log_line)),
+                _ => None,
+            });
+        assert_eq!(
+            w,
+            Some((
+                "forge-long/alt-09.txt".to_owned(),
+                "alt: step 09: forge-long/alt-09.txt".to_owned()
+            ))
+        );
+        assert_eq!(Persona::parse("ALT"), Some(Persona::Alt));
+        assert_eq!(Persona::parse("default"), Some(Persona::Default));
+        assert_eq!(Persona::parse("x"), None);
+    }
+
+    #[test]
+    fn persona_alt_echoes_primer_on_first_turn_only() {
+        let primer = "Forked from run abc at step 8 of agent Demo.\nMore context.\n\nDo it.";
+        let c = TurnCtx {
+            persona: Persona::Alt,
+            ..ctx(primer)
+        };
+        let steps = plan_turn(None, Scenario::Demo, c);
+        assert_eq!(
+            steps,
+            [Step::Chunk(
+                "Primer: Forked from run abc at step 8 of agent Demo.\nResuming from step 8.\n"
+                    .to_owned()
+            )]
+        );
+        // With a scenario selected, the echo comes first, then the scenario.
+        let with_long = format!("{primer} #long steps=2");
+        let c = TurnCtx {
+            persona: Persona::Alt,
+            ..ctx(&with_long)
+        };
+        let steps = plan_turn(Scenario::from_prompt(&with_long), Scenario::Demo, c);
+        assert!(matches!(&steps[0], Step::Chunk(t) if t.contains("step 8")));
+        assert_eq!(
+            steps
+                .iter()
+                .filter(|s| matches!(s, Step::LongWrite { .. }))
+                .count(),
+            2
+        );
+        // Later turns behave like the default persona.
+        let c = TurnCtx {
+            turn: 2,
+            persona: Persona::Alt,
+            ..ctx("hello")
+        };
+        assert_eq!(
+            plan_turn(None, Scenario::MultiTurn, c),
+            script(
+                Scenario::MultiTurn,
+                TurnCtx {
+                    turn: 2,
+                    ..ctx("hello")
+                }
+            )
+        );
+        // The default persona never echoes.
+        assert_eq!(
+            plan_turn(None, Scenario::MultiTurn, ctx(primer)),
+            script(Scenario::MultiTurn, ctx(primer))
+        );
+    }
+
+    #[test]
+    fn step_count_parsing() {
+        assert_eq!(step_count_in("at step 8"), Some(8));
+        assert_eq!(step_count_in("Step #12 of run"), Some(12));
+        assert_eq!(step_count_in("steps: 3"), Some(3));
+        assert_eq!(step_count_in("forked at step-08"), Some(8));
+        assert_eq!(step_count_in("stepping out, then step 4"), Some(4));
+        assert_eq!(step_count_in("no number here"), None);
+        assert!(primer_echo("").contains("No step count"));
     }
 }

@@ -15,8 +15,10 @@ use crate::agent_mgr::{AgentManager, AgentOptions, builtin_registry};
 use crate::agent_pty::SessionPtyHost;
 use crate::inbox::{Inbox, MemoryRules};
 use crate::paths::{Paths, ensure_private_dir, prepare_dir};
+use crate::recorder_svc::RecorderSvc;
 use crate::session_mgr::SessionManager;
 use crate::ui_state::UiStateStore;
+use crate::workspace::Workspace;
 
 /// Capacity of the event broadcast channel.
 const EVENT_CAPACITY: usize = 1024;
@@ -26,6 +28,8 @@ pub(crate) struct Daemon {
     pub(crate) token: String,
     pub(crate) sessions: Arc<SessionManager>,
     pub(crate) agents: Arc<AgentManager>,
+    pub(crate) workspace: Arc<Workspace>,
+    pub(crate) recorder: Arc<RecorderSvc>,
     pub(crate) ui_state: UiStateStore,
     pub(crate) events: broadcast::Sender<Event>,
 }
@@ -83,6 +87,25 @@ pub(crate) fn new_agent_manager(
             sessions: Some(sessions.clone()),
         },
     )
+}
+
+/// The workspace service: projects in `<data>/workspace`, worktrees under
+/// `<data>/worktrees` (tests; `Server::start` uses the resolved paths).
+#[cfg(test)]
+pub(crate) async fn new_workspace(
+    events: &broadcast::Sender<Event>,
+    sessions: &Arc<SessionManager>,
+    agents: &Arc<AgentManager>,
+    data_dir: &Path,
+) -> Arc<Workspace> {
+    Workspace::new(
+        events.clone(),
+        sessions.clone(),
+        agents.clone(),
+        &data_dir.join("workspace"),
+        data_dir.join("worktrees"),
+    )
+    .await
 }
 
 /// A bound, locked daemon ready to accept connections.
@@ -154,9 +177,24 @@ impl Server {
 
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         let sessions = SessionManager::new(events.clone());
+        let agents = new_agent_manager(&events, &sessions, &paths.data_dir);
+        let workspace = Workspace::new(
+            events.clone(),
+            sessions.clone(),
+            agents.clone(),
+            &paths.workspace_dir,
+            paths.worktrees_dir.clone(),
+        )
+        .await;
+        let recorder =
+            RecorderSvc::open(&paths.recorder_dir, paths.forks_dir.clone(), events.clone()).await;
+        recorder.wire(&agents, &sessions);
+        recorder.spawn_gc();
         let daemon = Arc::new(Daemon {
             token,
-            agents: new_agent_manager(&events, &sessions, &paths.data_dir),
+            agents,
+            workspace,
+            recorder,
             sessions,
             ui_state: UiStateStore::load(paths.ui_state.clone()).await,
             events,
@@ -190,6 +228,7 @@ impl Server {
         }
         tracing::info!("shutting down");
         self.daemon.agents.shutdown().await;
+        self.daemon.recorder.shutdown().await;
         self.daemon.sessions.shutdown();
         let _ = std::fs::remove_file(&self.paths.socket);
         let _ = std::fs::remove_file(&self.paths.token);
@@ -213,13 +252,23 @@ mod tests {
     fn daemon_debug_redacts_token() {
         let (events, _) = broadcast::channel(1);
         let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
             .build()
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let sessions = SessionManager::new(events.clone());
+        let agents = new_agent_manager(&events, &sessions, dir.path());
+        let workspace = rt.block_on(new_workspace(&events, &sessions, &agents, dir.path()));
+        let recorder = rt.block_on(RecorderSvc::open(
+            &dir.path().join("recorder"),
+            dir.path().join("forks"),
+            events.clone(),
+        ));
         let daemon = Daemon {
             token: "deadbeefsecret".into(),
-            agents: new_agent_manager(&events, &sessions, dir.path()),
+            agents,
+            workspace,
+            recorder,
             sessions,
             ui_state: rt.block_on(UiStateStore::load(dir.path().join("ui.json"))),
             events,

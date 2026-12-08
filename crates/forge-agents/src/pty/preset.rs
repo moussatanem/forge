@@ -206,6 +206,15 @@ impl PresetId {
         }
     }
 
+    /// `true` when the harness takes its first prompt as a command-line
+    /// argument ([`InitialPromptMode::Argument`]), so a primer such as fork
+    /// context can be handed over without typing anything into the
+    /// terminal. Presets without it get the primer as a file instead (see
+    /// [`crate::primer`]); a primer is never typed (D-040, D-062).
+    pub fn accepts_prompt_argument(self) -> bool {
+        self.initial_prompt_mode() == InitialPromptMode::Argument
+    }
+
     /// How the first prompt reaches the harness.
     pub fn initial_prompt_mode(self) -> InitialPromptMode {
         match self {
@@ -517,8 +526,10 @@ mod tests {
             PresetId::ClaudeCli.initial_prompt_mode(),
             InitialPromptMode::Argument
         );
+        assert!(PresetId::ClaudeCli.accepts_prompt_argument());
         for id in [PresetId::CodexCli, PresetId::Aider, PresetId::Generic] {
             assert_eq!(id.initial_prompt_mode(), InitialPromptMode::TypeWhenReady);
+            assert!(!id.accepts_prompt_argument());
         }
         assert!(prompt_fits_argument("fix the build"));
         assert!(prompt_fits_argument("-p looks like a flag"));

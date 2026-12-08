@@ -87,8 +87,12 @@ pub const GEMINI_LEGACY_ACP_FLAG: &str = "--experimental-acp";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LaunchDef {
-    /// The built-in Demo agent; its path comes from [`DetectConfig`].
-    Demo,
+    /// The built-in Demo agent (`forge-fake-agent`) with fixed arguments;
+    /// its path comes from [`DetectConfig`]. Never resolves a real harness.
+    Demo {
+        /// Arguments (e.g. `--persona alt`).
+        args: &'static [&'static str],
+    },
     /// An executable on PATH with fixed arguments.
     Binary {
         /// Executable name looked up on PATH.
@@ -112,7 +116,7 @@ impl LaunchDef {
             Self::Binary { program, .. } => Some(program),
             Self::NodeAdapter(pin) => Some(pin.bin),
             Self::Gemini => Some("gemini"),
-            Self::Demo | Self::Custom => None,
+            Self::Demo { .. } | Self::Custom => None,
         }
     }
 }
@@ -157,6 +161,9 @@ impl HarnessDef {
 
 /// Id of the built-in Demo agent.
 pub const DEMO: &str = "demo";
+/// Id of the second built-in Demo agent: the same binary with
+/// `--persona alt`, so tests and demos can tell two agents apart (fork).
+pub const DEMO_ALT: &str = "demo-alt";
 /// Id of the user-command PTY harness.
 pub const CUSTOM: &str = "custom";
 
@@ -167,7 +174,18 @@ pub const HARNESSES: &[HarnessDef] = &[
         name: "Demo agent",
         kind: HarnessKind::Demo,
         hidden: false,
-        launch: LaunchDef::Demo,
+        launch: LaunchDef::Demo { args: &[] },
+        install_hint: None,
+        alternative: None,
+    },
+    HarnessDef {
+        id: DEMO_ALT,
+        name: "Demo agent (alt)",
+        kind: HarnessKind::Demo,
+        hidden: false,
+        launch: LaunchDef::Demo {
+            args: &["--persona", "alt"],
+        },
         install_hint: None,
         alternative: None,
     },
@@ -515,9 +533,13 @@ pub fn plan_from(
             .unwrap_or_else(|| "not found".to_owned())
     };
     match def.launch {
-        LaunchDef::Demo => {
+        LaunchDef::Demo { args } => {
             let program = found.ok_or_else(|| HarnessUnavailable::new(id, missing(det), None))?;
-            Ok(plan(program, Vec::new(), false))
+            Ok(plan(
+                program,
+                args.iter().map(OsString::from).collect(),
+                false,
+            ))
         }
         LaunchDef::Binary { args, .. } => {
             let program = found.ok_or_else(|| HarnessUnavailable::new(id, missing(det), hint))?;
@@ -655,6 +677,7 @@ mod tests {
             visible,
             [
                 "demo",
+                "demo-alt",
                 "claude-acp",
                 "codex-acp",
                 "gemini",
@@ -670,6 +693,23 @@ mod tests {
     }
 
     #[test]
+    fn demo_alt_is_the_demo_binary_with_the_alt_persona() {
+        assert_eq!(
+            find(DEMO).map(|h| h.launch),
+            Some(LaunchDef::Demo { args: &[] })
+        );
+        let alt = find(DEMO_ALT);
+        assert_eq!(alt.map(|h| h.kind), Some(HarnessKind::Demo));
+        assert_eq!(
+            alt.map(|h| h.launch),
+            Some(LaunchDef::Demo {
+                args: &["--persona", "alt"]
+            })
+        );
+        assert_eq!(alt.and_then(|h| h.launch.program()), None);
+    }
+
+    #[test]
     fn agy_is_hidden() {
         let agy = find("agy").map(|h| h.hidden);
         assert_eq!(agy, Some(true));
@@ -681,7 +721,7 @@ mod tests {
             let caps = h.capabilities();
             match h.kind {
                 HarnessKind::Demo => {
-                    assert_eq!(h.launch, LaunchDef::Demo);
+                    assert!(matches!(h.launch, LaunchDef::Demo { .. }));
                     assert!(caps.acp && caps.usage && caps.cost);
                 }
                 HarnessKind::Acp => {

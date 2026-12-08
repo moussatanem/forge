@@ -97,6 +97,24 @@ fn clamp_u32(v: u64) -> u32 {
     u32::try_from(v).unwrap_or(u32::MAX)
 }
 
+/// Command line of an execute-kind tool call, from its raw input
+/// (`{"command": ...}`), for the recorder's `command` steps (D-059). Set on
+/// a `tool_call` of kind execute, and on a `tool_call_update` that carries
+/// raw input with a command and is not of another kind.
+fn tool_command(u: &acp::SessionUpdate) -> Option<String> {
+    match u {
+        acp::SessionUpdate::ToolCall(t) if t.kind == acp::ToolKind::Execute => {
+            command_of(t.raw_input.as_ref())
+        }
+        acp::SessionUpdate::ToolCallUpdate(t)
+            if t.fields.kind.is_none_or(|k| k == acp::ToolKind::Execute) =>
+        {
+            command_of(t.fields.raw_input.as_ref())
+        }
+        _ => None,
+    }
+}
+
 /// Maps one ACP `session/update` payload. Updates forge does not model yet
 /// (modes, commands, session info, ...) return `None`.
 pub(crate) fn map_update(u: &acp::SessionUpdate) -> Option<AgentUpdate> {
@@ -117,6 +135,7 @@ pub(crate) fn map_update(u: &acp::SessionUpdate) -> Option<AgentUpdate> {
             status: tool_status(t.status),
             locations: t.locations.iter().map(location).collect(),
             content: contents(&t.content),
+            command: tool_command(u),
         }),
         acp::SessionUpdate::ToolCallUpdate(t) => AgentUpdate::ToolCallUpdate(ToolCallUpdate {
             tool_call_id: t.tool_call_id.0.to_string(),
@@ -129,6 +148,7 @@ pub(crate) fn map_update(u: &acp::SessionUpdate) -> Option<AgentUpdate> {
                 .as_ref()
                 .map(|l| l.iter().map(location).collect()),
             content: t.fields.content.as_deref().map(contents),
+            command: tool_command(u),
         }),
         acp::SessionUpdate::Plan(p) => AgentUpdate::Plan {
             entries: p.entries.iter().map(plan_entry).collect(),
@@ -266,6 +286,68 @@ mod tests {
 
     use super::*;
 
+    /// The `command` of a mapped tool call or tool call update.
+    fn command(v: serde_json::Value) -> Option<String> {
+        match update(v)? {
+            AgentUpdate::ToolCall(t) => t.command,
+            AgentUpdate::ToolCallUpdate(t) => t.command,
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn execute_tool_calls_expose_their_command() {
+        let u = update(json!({
+            "sessionUpdate":"tool_call","toolCallId":"exec-1","title":"Run make test",
+            "kind":"execute","status":"pending","rawInput":{"command":"make test"}
+        }));
+        let Some(AgentUpdate::ToolCall(t)) = u else {
+            panic!("tool call expected: {u:?}");
+        };
+        assert_eq!(t.tool_kind, ToolKind::Execute);
+        assert_eq!(t.command.as_deref(), Some("make test"));
+        // Argument-vector form.
+        assert_eq!(
+            command(json!({
+                "sessionUpdate":"tool_call","toolCallId":"exec-2","title":"Run",
+                "kind":"execute","rawInput":{"command":["cargo","test","-q"]}
+            }))
+            .as_deref(),
+            Some("cargo test -q")
+        );
+        // An update without a kind, carrying raw input.
+        assert_eq!(
+            command(json!({
+                "sessionUpdate":"tool_call_update","toolCallId":"exec-2",
+                "rawInput":{"command":"ls"}
+            }))
+            .as_deref(),
+            Some("ls")
+        );
+        // Other kinds never yield a command, even with a `command` key.
+        assert_eq!(
+            command(json!({
+                "sessionUpdate":"tool_call","toolCallId":"e","title":"Edit",
+                "kind":"edit","rawInput":{"command":"not a shell command"}
+            })),
+            None
+        );
+        assert_eq!(
+            command(json!({
+                "sessionUpdate":"tool_call_update","toolCallId":"e","kind":"read",
+                "rawInput":{"command":"x"}
+            })),
+            None
+        );
+        // Execute without raw input: no command.
+        assert_eq!(
+            command(json!({
+                "sessionUpdate":"tool_call","toolCallId":"x","title":"Run","kind":"execute"
+            })),
+            None
+        );
+    }
+
     fn update(v: serde_json::Value) -> Option<AgentUpdate> {
         let n: acp::SessionNotification = serde_json::from_value(json!({
             "sessionId": "s",
@@ -329,6 +411,7 @@ mod tests {
                         text: "note".into()
                     }
                 ],
+                command: None,
             }))
         );
     }
@@ -359,6 +442,7 @@ mod tests {
                 status: Some(ToolCallStatus::Failed),
                 locations: None,
                 content: None,
+                command: None,
             }))
         );
     }

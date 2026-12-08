@@ -34,6 +34,7 @@ pub use self::preset::{InitialPromptMode, PresetId};
 use crate::adapter::{
     Adapter, AgentError, AgentEvent, AgentHandle, Capabilities, LaunchSpec, PtyHost, SpawnSpec,
 };
+use crate::primer::{PRIMER_FILE, PrimerDelivery};
 
 /// Command channel depth per agent.
 const CMD_QUEUE: usize = 64;
@@ -87,6 +88,17 @@ impl PtyAdapter {
 impl Adapter for PtyAdapter {
     fn capabilities(&self) -> Capabilities {
         Self::base_capabilities()
+    }
+
+    /// As a command-line argument when the preset takes one and the primer
+    /// fits ([`preset::prompt_fits_argument`]); otherwise as a file. The
+    /// `TypeWhenReady` path is never used for primers (D-062).
+    fn primer_delivery(&self, primer: &str) -> PrimerDelivery {
+        if self.preset.accepts_prompt_argument() && preset::prompt_fits_argument(primer) {
+            PrimerDelivery::InitialPrompt
+        } else {
+            PrimerDelivery::File(PRIMER_FILE)
+        }
     }
 
     fn launch(
@@ -143,5 +155,36 @@ impl Adapter for PtyAdapter {
             cmd: cmd_tx,
             session_id: Some(session_id),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::acp::AcpAdapter;
+
+    #[test]
+    fn primer_delivery_follows_the_preset() {
+        let primer = "Forked from run r at step 8.\nContinue.";
+        assert_eq!(
+            PtyAdapter::for_harness("claude-cli").primer_delivery(primer),
+            PrimerDelivery::InitialPrompt
+        );
+        // Too short for an argument (could be a subcommand): file.
+        assert_eq!(
+            PtyAdapter::for_harness("claude-cli").primer_delivery("update"),
+            PrimerDelivery::File(PRIMER_FILE)
+        );
+        for id in ["codex-cli", "aider", "custom", "unknown"] {
+            assert_eq!(
+                PtyAdapter::for_harness(id).primer_delivery(primer),
+                PrimerDelivery::File(PRIMER_FILE),
+                "{id}"
+            );
+        }
+        assert_eq!(
+            AcpAdapter::new().primer_delivery(primer),
+            PrimerDelivery::InitialPrompt
+        );
     }
 }

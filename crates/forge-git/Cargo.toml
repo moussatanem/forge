@@ -10,14 +10,14 @@ publish.workspace = true
 
 [dependencies]
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["process", "time", "rt", "fs"] }
+tokio = { workspace = true, features = ["process", "time", "rt", "fs", "io-util", "macros"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["process", "time", "rt", "fs", "macros"] }
+tokio = { workspace = true, features = ["process", "time", "rt", "fs", "io-util", "macros"] }
 
 [lints]
 workspace = true

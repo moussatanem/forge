@@ -292,6 +292,31 @@ pub(crate) fn cap_item(item: &mut InboxItem) {
     }
 }
 
+// `workspace.diff` budgets (D-048, D-054): a diff reply always stays well
+// under the 1 MiB frame. Files past the budgets are listed without hunks
+// and flagged `truncated`; the client fetches them one by one with `paths`.
+
+/// Most files in one diff reply.
+pub(crate) const DIFF_MAX_FILES: usize = 2000;
+/// Serialized size of the file entries (without hunks) in one diff reply.
+pub(crate) const DIFF_MAX_META_JSON: usize = 384 * 1024;
+/// Serialized size of all hunks in one diff reply.
+pub(crate) const DIFF_MAX_HUNKS_JSON: usize = 512 * 1024;
+/// Largest patch of one file (raw bytes) that is sent with hunks.
+pub(crate) const DIFF_FILE_MAX_BYTES: usize = 256 * 1024;
+/// Most hunk lines of one file that are sent.
+pub(crate) const DIFF_FILE_MAX_LINES: usize = 5000;
+/// Most bytes of `git diff -p` output read per request (counts of the files
+/// past it are unknown and they are flagged `truncated`).
+pub(crate) const DIFF_PATCH_READ_BYTES: usize = 16 * 1024 * 1024;
+/// Most bytes of `git diff --name-status` / `ls-files` output read.
+pub(crate) const DIFF_LIST_READ_BYTES: usize = 4 * 1024 * 1024;
+/// Most bytes read from untracked files per request (to count their
+/// lines); later untracked files are flagged `truncated`.
+pub(crate) const DIFF_UNTRACKED_READ_BYTES: usize = 8 * 1024 * 1024;
+/// Most entries in `workspace.diff {paths}`.
+pub(crate) const DIFF_MAX_PATHS: usize = 2000;
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -358,6 +383,7 @@ mod tests {
                     new_text: "s".into(),
                 }),
             ],
+            command: None,
         };
         let (got, cut, len) = cap_update(AgentUpdate::ToolCall(tc));
         assert!(cut);

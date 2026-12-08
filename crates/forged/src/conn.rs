@@ -50,10 +50,15 @@ const CAPABILITIES: &[&str] = &[
     "inbox",
     "events.agents",
     "events.inbox",
+    "workspace",
+    "events.workspace",
+    "recorder",
+    "events.recorder",
 ];
 
 /// Requests that may take long (harness detection, worktree creation,
-/// waiting for an agent to exit, git): each runs on its own task so the
+/// waiting for an agent to exit, git, every `workspace.*` method): each runs
+/// on its own task so the
 /// connection keeps serving PTY input, other requests and events meanwhile.
 /// Their replies are queued when they finish, so they can overtake replies
 /// to later requests. Everything else is handled in request order on the
@@ -62,7 +67,27 @@ fn is_long(method: &str) -> bool {
     use methods::*;
     matches!(
         method,
-        AgentHarnesses::NAME | AgentCreate::NAME | AgentRemove::NAME
+        AgentHarnesses::NAME
+            | AgentCreate::NAME
+            | AgentRemove::NAME
+            | WorkspaceDetect::NAME
+            | WorkspaceProjectsList::NAME
+            | WorkspaceProjectsAdd::NAME
+            | WorkspaceProjectsRemove::NAME
+            | WorkspaceWorktreesList::NAME
+            | WorkspaceWorktreesCreate::NAME
+            | WorkspaceWorktreesRemove::NAME
+            | WorkspaceDiff::NAME
+            | RecorderRuns::NAME
+            | RecorderSteps::NAME
+            | RecorderStep::NAME
+            | RecorderStepDiff::NAME
+            | RecorderRewindPreview::NAME
+            | RecorderRewind::NAME
+            | RecorderFork::NAME
+            | RecorderBlame::NAME
+            | RecorderExport::NAME
+            | RecorderGc::NAME
     )
 }
 
@@ -72,13 +97,17 @@ enum LongReply {
     Done(Result<Value, RpcError>),
     /// `agent.create` succeeded: the reply is the agent's description as of
     /// when the reply is queued (see [`write_loop`] on ordering).
-    Created(AgentInfo),
+    Created(Box<AgentInfo>),
+    /// `recorder.fork` succeeded: same, for the fork's agent.
+    Forked(Box<forge_protocol::recorder::RecorderForkResult>),
 }
 
 /// Runs one long request ([`is_long`]).
 async fn long_request(daemon: &Daemon, method: &str, params: Option<Value>) -> LongReply {
     use methods::*;
     let agents = &daemon.agents;
+    let ws = &daemon.workspace;
+    let rec = &daemon.recorder;
     let result = match method {
         AgentHarnesses::NAME => match AgentHarnesses::parse_params(params) {
             Ok(p) => to_value(agents.harnesses(p.refresh.unwrap_or(false)).await),
@@ -86,7 +115,7 @@ async fn long_request(daemon: &Daemon, method: &str, params: Option<Value>) -> L
         },
         AgentCreate::NAME => match AgentCreate::parse_params(params) {
             Ok(p) => match agents.create(p).await {
-                Ok(info) => return LongReply::Created(info),
+                Ok(info) => return LongReply::Created(Box::new(info)),
                 Err(e) => Err(e),
             },
             Err(e) => Err(e),
@@ -100,6 +129,83 @@ async fn long_request(daemon: &Daemon, method: &str, params: Option<Value>) -> L
                 )
                 .await
                 .map(|()| Value::Null),
+            Err(e) => Err(e),
+        },
+        WorkspaceDetect::NAME => match WorkspaceDetect::parse_params(params) {
+            Ok(p) => ws.detect(p).await.and_then(to_value),
+            Err(e) => Err(e),
+        },
+        WorkspaceProjectsList::NAME => match WorkspaceProjectsList::parse_params(params) {
+            Ok(_) => to_value(ws.projects().await),
+            Err(e) => Err(e),
+        },
+        WorkspaceProjectsAdd::NAME => match WorkspaceProjectsAdd::parse_params(params) {
+            Ok(p) => ws.add_project(p).await.and_then(to_value),
+            Err(e) => Err(e),
+        },
+        WorkspaceProjectsRemove::NAME => match WorkspaceProjectsRemove::parse_params(params) {
+            Ok(p) => ws.remove_project(p).await.map(|()| Value::Null),
+            Err(e) => Err(e),
+        },
+        WorkspaceWorktreesList::NAME => match WorkspaceWorktreesList::parse_params(params) {
+            Ok(p) => ws.list_worktrees(p).await.and_then(to_value),
+            Err(e) => Err(e),
+        },
+        WorkspaceWorktreesCreate::NAME => match WorkspaceWorktreesCreate::parse_params(params) {
+            Ok(p) => ws.create_worktree(p).await.and_then(to_value),
+            Err(e) => Err(e),
+        },
+        WorkspaceWorktreesRemove::NAME => match WorkspaceWorktreesRemove::parse_params(params) {
+            Ok(p) => ws.remove_worktree(p).await.map(|()| Value::Null),
+            Err(e) => Err(e),
+        },
+        WorkspaceDiff::NAME => match WorkspaceDiff::parse_params(params) {
+            Ok(p) => ws.diff(p).await.and_then(to_value),
+            Err(e) => Err(e),
+        },
+        RecorderRuns::NAME => match RecorderRuns::parse_params(params) {
+            Ok(p) => to_value(rec.runs(p).await),
+            Err(e) => Err(e),
+        },
+        RecorderSteps::NAME => match RecorderSteps::parse_params(params) {
+            Ok(p) => rec.steps(p).await.and_then(to_value),
+            Err(e) => Err(e),
+        },
+        RecorderStep::NAME => match RecorderStep::parse_params(params) {
+            Ok(p) => rec.step(p).await.and_then(to_value),
+            Err(e) => Err(e),
+        },
+        RecorderStepDiff::NAME => match RecorderStepDiff::parse_params(params) {
+            Ok(p) => rec.step_diff(p).await.and_then(to_value),
+            Err(e) => Err(e),
+        },
+        RecorderRewindPreview::NAME => match RecorderRewindPreview::parse_params(params) {
+            Ok(p) => rec.rewind_preview(agents, p).await.and_then(to_value),
+            Err(e) => Err(e),
+        },
+        RecorderRewind::NAME => match RecorderRewind::parse_params(params) {
+            Ok(p) => rec.rewind(agents, p).await.and_then(to_value),
+            Err(e) => Err(e),
+        },
+        RecorderFork::NAME => match RecorderFork::parse_params(params) {
+            Ok(p) => match rec.fork(agents, ws, p).await {
+                Ok(r) => {
+                    return LongReply::Forked(Box::new(r));
+                }
+                Err(e) => Err(e),
+            },
+            Err(e) => Err(e),
+        },
+        RecorderBlame::NAME => match RecorderBlame::parse_params(params) {
+            Ok(p) => rec.blame(p).await.and_then(to_value),
+            Err(e) => Err(e),
+        },
+        RecorderExport::NAME => match RecorderExport::parse_params(params) {
+            Ok(p) => rec.export(p).await.and_then(to_value),
+            Err(e) => Err(e),
+        },
+        RecorderGc::NAME => match RecorderGc::parse_params(params) {
+            Ok(p) => rec.gc(p).await.and_then(to_value),
             Err(e) => Err(e),
         },
         other => Err(internal(format!("{other} is not a long request"))),
@@ -218,8 +324,8 @@ pub(crate) async fn serve(stream: UnixStream, daemon: Arc<Daemon>, id: u64) {
 ///   delivers events between them (the `select!` in [`serve`]). While such
 ///   a request is handled, newly published events wait in the connection's
 ///   event subscription and are sent after its response.
-/// - Long requests (`agent.harnesses`, `agent.create`, `agent.remove`; see
-///   [`is_long`]) run on their own tasks, so other requests, PTY input and
+/// - Long requests (`agent.harnesses`, `agent.create`, `agent.remove`,
+///   `workspace.*`; see [`is_long`]) run on their own tasks, so other requests, PTY input and
 ///   events are served meanwhile, and their replies may arrive after the
 ///   replies to later requests. JSON-RPC clients match replies by id.
 /// - The daemon changes state before it publishes the matching event (the
@@ -377,7 +483,15 @@ impl Conn {
     async fn on_long_reply(&self, id: RequestId, reply: LongReply) {
         let result = match reply {
             LongReply::Done(r) => r,
-            LongReply::Created(info) => to_value(self.daemon.agents.info(&info.id).unwrap_or(info)),
+            LongReply::Created(info) => {
+                to_value(self.daemon.agents.info(&info.id).unwrap_or(*info))
+            }
+            LongReply::Forked(mut r) => {
+                if let Some(info) = self.daemon.agents.info(&r.agent.id) {
+                    r.agent = info;
+                }
+                to_value(*r)
+            }
         };
         self.respond(Some(id), result).await;
     }
@@ -388,8 +502,8 @@ impl Conn {
             let e = RpcError::new(
                 ErrorCode::LimitExceeded,
                 format!(
-                    "at most {MAX_LONG_REQUESTS} agent.create / agent.remove / agent.harnesses \
-                     requests in progress per connection; retry"
+                    "at most {MAX_LONG_REQUESTS} agent.create / agent.remove / agent.harnesses / \
+                     workspace.* / recorder.* requests in progress per connection; retry"
                 ),
             );
             self.respond(Some(id), Err(e)).await;
@@ -687,7 +801,7 @@ mod tests {
     use tokio::io::AsyncWriteExt;
 
     use super::*;
-    use crate::server::new_agent_manager;
+    use crate::server::{new_agent_manager, new_workspace};
     use crate::session_mgr::SessionManager;
     use crate::ui_state::UiStateStore;
 
@@ -731,9 +845,19 @@ mod tests {
     async fn daemon(dir: &std::path::Path, capacity: usize) -> Arc<Daemon> {
         let (events, _) = broadcast::channel(capacity);
         let sessions = SessionManager::new(events.clone());
+        let agents = new_agent_manager(&events, &sessions, dir);
+        let workspace = new_workspace(&events, &sessions, &agents, dir).await;
+        let recorder = crate::recorder_svc::RecorderSvc::open(
+            &dir.join("recorder"),
+            dir.join("forks"),
+            events.clone(),
+        )
+        .await;
         Arc::new(Daemon {
             token: "secret".into(),
-            agents: new_agent_manager(&events, &sessions, dir),
+            agents,
+            workspace,
+            recorder,
             sessions,
             ui_state: UiStateStore::load(dir.join("ui.json")).await,
             events,

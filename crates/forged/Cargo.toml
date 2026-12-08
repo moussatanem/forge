@@ -18,6 +18,7 @@ forge-agents = { workspace = true }
 forge-git = { workspace = true }
 forge-protocol = { workspace = true }
 forge-pty = { workspace = true }
+forge-recorder = { workspace = true }
 getrandom = { workspace = true }
 libc = { workspace = true }
 serde = { workspace = true }

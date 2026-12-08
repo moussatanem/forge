@@ -1,0 +1,30 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "kind": "recorderRunChanged",
+    "run": {
+      "id": "01938d10-2b3c-7d4e-9f50-6b7c8d9e0f12",
+      "agentId": "01938d10-5e6f-7071-8283-9e0f1a2b3c45",
+      "agentName": "Demo fork",
+      "harnessId": "demo-alt",
+      "harnessKind": "demo",
+      "dir": "/home/user/.local/share/forge/worktrees/3f2a9c1e/fork-demo-01938d10",
+      "worktree": {
+        "path": "/home/user/.local/share/forge/worktrees/3f2a9c1e/fork-demo-01938d10",
+        "branch": "forge/fork-demo-01938d10",
+        "repo": "/home/user/project"
+      },
+      "baseCommit": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "startedAt": 1765190560200.5,
+      "endedAt": 1765190590200.5,
+      "status": "ended",
+      "stepCount": 1,
+      "headSeq": 1,
+      "forkedFrom": {
+        "runId": "01938d00-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+        "seq": 4
+      }
+    }
+  }
+}

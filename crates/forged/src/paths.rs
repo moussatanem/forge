@@ -57,6 +57,16 @@ pub(crate) struct Paths {
     pub(crate) lock: PathBuf,
     pub(crate) ui_state: PathBuf,
     pub(crate) log_dir: PathBuf,
+    /// Project store directory (`<data>/workspace`, D-045).
+    pub(crate) workspace_dir: PathBuf,
+    /// Root of the worktrees Forge creates (`<data>/worktrees`, D-041).
+    pub(crate) worktrees_dir: PathBuf,
+    /// Flight recorder root (`<data>/recorder`: run logs, shadow
+    /// repositories, default exports).
+    pub(crate) recorder_dir: PathBuf,
+    /// Fork directories of runs recorded outside any project
+    /// (`<data>/forks/<id>`).
+    pub(crate) forks_dir: PathBuf,
     /// `data_dir` came from `FORGE_DATA_DIR`.
     pub(crate) data_dir_from_user: bool,
 }
@@ -142,6 +152,10 @@ impl Paths {
             lock: runtime_dir.join(LOCK_NAME),
             ui_state: data_dir.join(UI_STATE_NAME),
             log_dir: data_dir.join("logs"),
+            workspace_dir: data_dir.join("workspace"),
+            worktrees_dir: data_dir.join("worktrees"),
+            recorder_dir: data_dir.join("recorder"),
+            forks_dir: data_dir.join("forks"),
             socket,
             runtime_dir,
             data_dir,

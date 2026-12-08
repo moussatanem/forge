@@ -346,6 +346,26 @@ error_codes! {
     InvalidAgentState = -32012,
     /// A git operation failed (worktree creation or removal).
     GitError = -32013,
+    /// No project with that path.
+    ProjectNotFound = -32014,
+    /// No worktree with that path in any project.
+    WorktreeNotFound = -32015,
+    /// The worktree has live agents or sessions, or is still being created;
+    /// retry with `force` where the method allows it.
+    WorktreeBusy = -32016,
+    /// The path is not inside a git repository.
+    NotARepository = -32017,
+    /// No recorded run with that id.
+    RunNotFound = -32020,
+    /// No step with that `seq` in the run.
+    StepNotFound = -32021,
+    /// The step has no usable snapshot (skipped, pruned or not taken yet).
+    SnapshotUnavailable = -32022,
+    /// The work tree changed since `recorder.rewindPreview`; preview again.
+    RewindConflict = -32023,
+    /// The recorder failed or is disabled (e.g. git unavailable); see the
+    /// message.
+    RecorderError = -32024,
 }
 
 #[cfg(test)]

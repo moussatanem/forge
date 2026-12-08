@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::recorder::RunId;
 use crate::session::SessionId;
 
 /// Most agents the daemon keeps at once (running or not); `agent.create`
@@ -232,6 +233,17 @@ pub struct AgentInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub last_error: Option<String>,
+    /// Workspace (canonical worktree path) it is grouped under: its
+    /// worktree, or the git top level of its directory. Absent outside a
+    /// repository. Unlike `worktree`, this does not mean the agent owns it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub workspace: Option<String>,
+    /// Flight recorder run recording this agent; absent when the recorder
+    /// is disabled or the run has not started yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub run_id: Option<RunId>,
 }
 
 /// Category of a tool call (mirrors ACP `ToolKind`).
@@ -341,6 +353,10 @@ pub struct ToolCall {
     /// Content produced so far.
     #[serde(default)]
     pub content: Vec<ToolContent>,
+    /// Command line, for `execute` tool calls when the harness exposes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub command: Option<String>,
 }
 
 /// A change to an earlier [`ToolCall`]. Present fields replace the previous
@@ -371,6 +387,10 @@ pub struct ToolCallUpdate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub content: Option<Vec<ToolContent>>,
+    /// Command line, for `execute` tool calls when the harness exposes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub command: Option<String>,
 }
 
 /// Priority of a plan entry.
@@ -703,6 +723,7 @@ mod tests {
                 old_text: None,
                 new_text: "x".into(),
             })],
+            command: None,
         });
         let v = serde_json::to_value(&u).unwrap();
         assert_eq!(

@@ -1,0 +1,61 @@
+{
+  "jsonrpc": "2.0",
+  "id": 67,
+  "result": {
+    "path": "forge-long/log.md",
+    "origins": [
+      {
+        "type": "step",
+        "runId": "01938d00-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+        "seq": 4,
+        "kind": "toolCall",
+        "title": "Write DEMO.md",
+        "agentId": "01938b00-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+        "agentName": "Demo agent",
+        "harnessId": "demo",
+        "at": 1765190504200.5,
+        "prompt": "Write DEMO.md",
+        "reasoning": "The README describes the layout."
+      },
+      {
+        "type": "step",
+        "runId": "01938d10-2b3c-7d4e-9f50-6b7c8d9e0f12",
+        "seq": 1,
+        "kind": "baseline",
+        "title": "Baseline",
+        "agentId": "01938d10-5e6f-7071-8283-9e0f1a2b3c45",
+        "agentName": "Demo fork",
+        "harnessId": "demo-alt",
+        "at": 1765190560200.5
+      },
+      {
+        "type": "base"
+      },
+      {
+        "type": "unrecorded"
+      }
+    ],
+    "ranges": [
+      {
+        "start": 1,
+        "end": 2,
+        "origin": 2
+      },
+      {
+        "start": 3,
+        "end": 8,
+        "origin": 0
+      },
+      {
+        "start": 9,
+        "end": 13,
+        "origin": 1
+      },
+      {
+        "start": 14,
+        "end": 14,
+        "origin": 3
+      }
+    ]
+  }
+}

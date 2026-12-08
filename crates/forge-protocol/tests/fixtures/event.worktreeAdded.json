@@ -1,0 +1,17 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "kind": "worktreeAdded",
+    "worktree": {
+      "project": "/home/user/project",
+      "path": "/home/user/.local/share/forge/worktrees/3f2a9c1e/fix-login-01938c10",
+      "branch": "forge/fix-login-01938c10",
+      "isMain": false,
+      "managed": true,
+      "baseRef": "origin/main",
+      "state": "creating",
+      "opId": "01938c10-0a1b-7c2d-8e3f-4a5b6c7d8e9f"
+    }
+  }
+}

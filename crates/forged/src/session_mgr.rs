@@ -145,6 +145,8 @@ struct Shared {
 struct Session {
     id: SessionId,
     owner: Option<AgentId>,
+    /// Canonical worktree path it is grouped under (D-054).
+    workspace: Option<String>,
     title: String,
     cwd: Option<String>,
     created_at_ms: f64,
@@ -181,8 +183,32 @@ impl Session {
             pid: s.pid,
             created_at_ms: self.created_at_ms,
             owner: self.owner.clone(),
+            workspace: self.workspace.clone(),
         }
     }
+}
+
+/// `session.create {workspace}`: an absolute, existing directory;
+/// returned canonicalised.
+async fn check_workspace(path: &str) -> Result<String, RpcError> {
+    let bad = || {
+        RpcError::new(
+            ErrorCode::InvalidParams,
+            format!("workspace {path} is not an absolute directory"),
+        )
+    };
+    let dir = PathBuf::from(path);
+    if !dir.is_absolute() {
+        return Err(bad());
+    }
+    match tokio::fs::metadata(&dir).await {
+        Ok(m) if m.is_dir() => {}
+        _ => return Err(bad()),
+    }
+    tokio::fs::canonicalize(&dir)
+        .await
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|_| bad())
 }
 
 fn not_found(id: &SessionId) -> RpcError {
@@ -197,11 +223,29 @@ pub(crate) fn now_ms() -> f64 {
 }
 
 /// Owner of all sessions.
-#[derive(Debug)]
 pub(crate) struct SessionManager {
     sessions: Mutex<HashMap<SessionId, Arc<Session>>>,
     events: broadcast::Sender<Event>,
     default_cwd: Option<PathBuf>,
+    /// Workspace tag for the next session spawned for an agent, set by the
+    /// agent manager around the agent's launch.
+    owner_workspaces: Mutex<HashMap<AgentId, String>>,
+    /// Gets a second lossy tap of every agent-owned session (the flight
+    /// recorder's OSC 133 scanner).
+    tap_observer: std::sync::OnceLock<TapObserver>,
+}
+
+/// Receives an extra output tap of each agent-owned session, subscribed
+/// before the session produces any output. Must not block.
+pub(crate) type TapObserver = Arc<dyn Fn(&AgentId, OutputTap) + Send + Sync>;
+
+impl std::fmt::Debug for SessionManager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionManager")
+            .field("sessions", &lock(&self.sessions).len())
+            .field("default_cwd", &self.default_cwd)
+            .finish_non_exhaustive()
+    }
 }
 
 impl SessionManager {
@@ -211,7 +255,14 @@ impl SessionManager {
             sessions: Mutex::new(HashMap::new()),
             events,
             default_cwd,
+            owner_workspaces: Mutex::new(HashMap::new()),
+            tap_observer: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Sets the observer of agent session taps (once).
+    pub(crate) fn set_tap_observer(&self, f: TapObserver) {
+        let _ = self.tap_observer.set(f);
     }
 
     fn emit(&self, event: Event) {
@@ -231,12 +282,30 @@ impl SessionManager {
         self: &Arc<Self>,
         p: SessionCreateParams,
     ) -> Result<SessionInfo, RpcError> {
-        let spec = self.user_spec(&p)?;
+        let workspace = match &p.workspace {
+            Some(w) => Some(check_workspace(w).await?),
+            None => None,
+        };
+        let spec = self.user_spec(&p, workspace.as_deref())?;
         let pty = tokio::task::spawn_blocking(move || spawn_pty(spec))
             .await
             .map_err(|e| RpcError::new(ErrorCode::InternalError, e.to_string()))??;
-        let (info, _) = self.start(pty, p.size, None)?;
+        let (info, _) = self.start(pty, p.size, None, workspace)?;
         Ok(info)
+    }
+
+    /// Sets (or with `None` clears) the workspace tag given to the session
+    /// spawned next for agent `owner`.
+    pub(crate) fn set_owner_workspace(&self, owner: &AgentId, workspace: Option<String>) {
+        let mut map = lock(&self.owner_workspaces);
+        match workspace {
+            Some(w) => {
+                map.insert(owner.clone(), w);
+            }
+            None => {
+                map.remove(owner);
+            }
+        }
     }
 
     /// Spawn a session owned by `owner` (an agent's live terminal) and return
@@ -280,14 +349,19 @@ impl SessionManager {
                 ));
             }
         }?;
-        let (info, owned) = self.start(pty, size, Some(owner))?;
+        let workspace = lock(&self.owner_workspaces).remove(&owner);
+        let (info, owned) = self.start(pty, size, Some(owner), workspace)?;
         let (tap, exit) =
             owned.ok_or_else(|| RpcError::new(ErrorCode::InternalError, "no output tap"))?;
         Ok(OwnedSession { info, tap, exit })
     }
 
     /// Spawn spec for `session.create`.
-    fn user_spec(&self, p: &SessionCreateParams) -> Result<SpawnSpec, RpcError> {
+    fn user_spec(
+        &self,
+        p: &SessionCreateParams,
+        workspace: Option<&str>,
+    ) -> Result<SpawnSpec, RpcError> {
         if !p.size.is_valid() {
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,
@@ -314,7 +388,10 @@ impl SessionManager {
                 }
                 Some(dir)
             }
-            None => self.default_cwd.clone().filter(|d| d.is_dir()),
+            None => match workspace {
+                Some(w) => Some(PathBuf::from(w)),
+                None => self.default_cwd.clone().filter(|d| d.is_dir()),
+            },
         };
         spec.cwd = cwd;
         spec.size = PtySize {
@@ -337,6 +414,7 @@ impl SessionManager {
         pty: SpawnedSession,
         size: TermSize,
         owner: Option<AgentId>,
+        workspace: Option<String>,
     ) -> Result<(SessionInfo, Option<OwnedParts>), RpcError> {
         let SpawnedSession { pty, title, cwd } = pty;
         let forge_pty::SpawnedPty {
@@ -349,10 +427,14 @@ impl SessionManager {
         let pid = child.pid();
 
         let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>(INPUT_QUEUE);
-        let (tap_tx, exit_notify, owned) = match owner {
-            Some(_) => {
+        let (tap_tx, exit_notify, owned) = match &owner {
+            Some(agent) => {
                 let (tx, rx) = broadcast::channel(TAP_CAPACITY);
                 let (etx, erx) = oneshot::channel();
+                if let Some(f) = self.tap_observer.get() {
+                    // Subscribed before the pump starts: nothing is missed.
+                    f(agent, tx.subscribe());
+                }
                 (Some(tx), Some(etx), Some((rx, erx)))
             }
             None => (None, None, None),
@@ -360,6 +442,7 @@ impl SessionManager {
         let session = Arc::new(Session {
             id: SessionId(uuid::Uuid::now_v7().to_string()),
             owner,
+            workspace,
             title,
             cwd: cwd.map(|d| d.to_string_lossy().into_owned()),
             created_at_ms: now_ms(),
@@ -843,6 +926,7 @@ mod tests {
             command: Some(vec!["/bin/sh".into(), "-c".into(), cmd.into()]),
             env: Default::default(),
             size: TermSize { cols: 80, rows: 24 },
+            workspace: None,
         }
     }
 

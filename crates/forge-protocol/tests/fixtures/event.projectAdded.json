@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "kind": "projectAdded",
+    "project": {
+      "path": "/home/user/project",
+      "name": "project",
+      "addedAt": 1765190600000.0,
+      "defaultBase": "origin/main"
+    }
+  }
+}

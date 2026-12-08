@@ -23,10 +23,12 @@ mod conn;
 mod inbox;
 mod limits;
 mod paths;
+mod recorder_svc;
 mod server;
 mod session_mgr;
 mod sys;
 mod ui_state;
+mod workspace;
 
 use std::io::Write;
 use std::process::ExitCode;

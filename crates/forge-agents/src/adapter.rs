@@ -194,6 +194,14 @@ pub trait Adapter: Send + Sync {
     /// Static capabilities of this adapter.
     fn capabilities(&self) -> Capabilities;
 
+    /// How `primer` (e.g. fork context) can reach this harness before its
+    /// first turn without anything being typed into a terminal. The default
+    /// suits protocol adapters, which send the initial prompt as a message.
+    fn primer_delivery(&self, primer: &str) -> crate::primer::PrimerDelivery {
+        let _ = primer;
+        crate::primer::PrimerDelivery::InitialPrompt
+    }
+
     /// Launches the harness. Must be called inside a Tokio runtime. Events
     /// flow to `events` until [`AgentEvent::Exited`].
     fn launch(

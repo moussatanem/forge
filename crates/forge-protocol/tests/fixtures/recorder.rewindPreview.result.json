@@ -1,0 +1,32 @@
+{
+  "jsonrpc": "2.0",
+  "id": 64,
+  "result": {
+    "confirmToken": "9d3c1e5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e",
+    "files": [
+      {
+        "path": "README.md",
+        "status": "modified",
+        "binary": false,
+        "additions": 1,
+        "deletions": 4
+      },
+      {
+        "path": "assets/logo.png",
+        "status": "deleted",
+        "binary": true,
+        "additions": 0,
+        "deletions": 0
+      },
+      {
+        "path": "docs/old name.md",
+        "oldPath": "docs/usage.md",
+        "status": "renamed",
+        "binary": false,
+        "additions": 0,
+        "deletions": 10
+      }
+    ],
+    "blockedBy": "01938b00-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+  }
+}

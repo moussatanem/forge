@@ -27,7 +27,8 @@
         "kind": "exited",
         "code": 0
       },
-      "createdAtMs": 1765190300000.0
+      "createdAtMs": 1765190300000.0,
+      "workspace": "/home/user/project"
     },
     {
       "id": "01938a6f-0000-7000-8000-000000000003",

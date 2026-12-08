@@ -25,6 +25,10 @@ use forge_protocol::frame::{
 };
 use forge_protocol::inbox::InboxResolution;
 use forge_protocol::methods::{export_method_types, method_table};
+use forge_protocol::recorder::{
+    RECORDER_STEPS_DEFAULT_LIMIT, RECORDER_STEPS_MAX_LIMIT, STEP_LIST_TEXT_BYTES,
+    STEP_MAX_TEXT_BYTES,
+};
 use forge_protocol::rpc::{ErrorCode, RpcNotification, RpcRequest, RpcResponse, ServerMessage};
 use forge_protocol::system::DaemonReady;
 use ts_rs::TS;
@@ -224,7 +228,33 @@ fn methods_ts(cfg: &ts_rs::Config) -> String {
     );
     let _ = writeln!(
         s,
-        "export const AGENT_GET_PAGE_BYTES = {AGENT_GET_PAGE_BYTES};\n"
+        "export const AGENT_GET_PAGE_BYTES = {AGENT_GET_PAGE_BYTES};"
+    );
+    let _ = writeln!(s, "/** Default `limit` of `recorder.steps`. */");
+    let _ = writeln!(
+        s,
+        "export const RECORDER_STEPS_DEFAULT_LIMIT = {RECORDER_STEPS_DEFAULT_LIMIT};"
+    );
+    let _ = writeln!(
+        s,
+        "/** Largest `limit` of `recorder.steps` (larger values are clamped). */"
+    );
+    let _ = writeln!(
+        s,
+        "export const RECORDER_STEPS_MAX_LIMIT = {RECORDER_STEPS_MAX_LIMIT};"
+    );
+    let _ = writeln!(
+        s,
+        "/** Step text in `recorder.steps` and recorder events is cut to about this many bytes. */"
+    );
+    let _ = writeln!(
+        s,
+        "export const STEP_LIST_TEXT_BYTES = {STEP_LIST_TEXT_BYTES};"
+    );
+    let _ = writeln!(s, "/** Most text a recorded step keeps (UTF-8 bytes). */");
+    let _ = writeln!(
+        s,
+        "export const STEP_MAX_TEXT_BYTES = {STEP_MAX_TEXT_BYTES};\n"
     );
 
     let _ = writeln!(s, "/** Frame kind byte. */");

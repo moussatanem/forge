@@ -483,6 +483,18 @@ version = "0.0.0"
 [[package]]
 name = "forge-recorder"
 version = "0.0.0"
+dependencies = [
+ "forge-git",
+ "forge-protocol",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
 
 [[package]]
 name = "forge-store"
@@ -497,6 +509,7 @@ dependencies = [
  "forge-git",
  "forge-protocol",
  "forge-pty",
+ "forge-recorder",
  "getrandom",
  "libc",
  "serde",

@@ -13,6 +13,13 @@ use crate::agent::{
 };
 use crate::event::{SubscribeParams, SubscribeResult};
 use crate::inbox::{InboxItem, InboxRespondParams};
+use crate::recorder::{
+    BlameResult, GcReport, RecorderBlameParams, RecorderDiffResult, RecorderExportParams,
+    RecorderExportResult, RecorderForkParams, RecorderForkResult, RecorderGcParams,
+    RecorderRewindConfirmParams, RecorderRewindParams, RecorderRunsParams, RecorderStepDiffParams,
+    RecorderStepParams, RecorderStepsParams, RecorderStepsResult, RewindPreview, RewindResult,
+    RunInfo, StepInfo,
+};
 use crate::rpc::{ErrorCode, RequestId, RpcError, RpcRequest};
 use crate::session::{
     SessionAttachParams, SessionAttachResult, SessionCloseParams, SessionCreateParams,
@@ -20,6 +27,11 @@ use crate::session::{
 };
 use crate::system::{HelloParams, HelloResult, NoParams};
 use crate::ui::{UiStateGetParams, UiStateSetParams};
+use crate::workspace::{
+    Project, ProjectAddParams, ProjectRemoveParams, RepoDetection, WorkspaceDetectParams,
+    WorkspaceDiffParams, WorktreeCreateParams, WorktreeDiff, WorktreeEntry, WorktreeListParams,
+    WorktreeRemoveParams,
+};
 
 /// A JSON-RPC method.
 pub trait Method {
@@ -253,6 +265,60 @@ methods! {
     InboxList = "inbox.list" (NoParams) -> Vec<InboxItem>;
     /// Answer a permission item.
     InboxRespond = "inbox.respond" (InboxRespondParams) -> ();
+    /// Whether a directory is inside a git repository (and which project).
+    WorkspaceDetect = "workspace.detect" (WorkspaceDetectParams) -> RepoDetection;
+    /// Projects, in the order they were added.
+    WorkspaceProjectsList = "workspace.projects.list" (NoParams) -> Vec<Project>;
+    /// Add the repository containing a directory (idempotent). Fails with
+    /// `NotARepository`.
+    WorkspaceProjectsAdd = "workspace.projects.add" (ProjectAddParams) -> Project;
+    /// Forget a project; nothing is deleted on disk. Fails with
+    /// `ProjectNotFound`.
+    WorkspaceProjectsRemove = "workspace.projects.remove" (ProjectRemoveParams) -> ();
+    /// Worktrees of one or every project. Fails with `ProjectNotFound`.
+    WorkspaceWorktreesList = "workspace.worktrees.list" (WorktreeListParams) -> Vec<WorktreeEntry>;
+    /// Start creating a worktree on a new branch; returns the `creating`
+    /// entry at once. Fails with `ProjectNotFound`, `InvalidParams` (bad
+    /// branch or base), `GitError` or `LimitExceeded`.
+    WorkspaceWorktreesCreate = "workspace.worktrees.create" (WorktreeCreateParams) -> WorktreeEntry;
+    /// Remove a Forge-created worktree (or dismiss a failed one). Fails with
+    /// `WorktreeNotFound`, `WorktreeBusy`, `InvalidParams` (main or
+    /// unmanaged worktree) or `GitError` (dirty, unless `force`).
+    WorkspaceWorktreesRemove = "workspace.worktrees.remove" (WorktreeRemoveParams) -> ();
+    /// Read-only diff of a worktree against the merge base with its base.
+    /// Fails with `WorktreeNotFound`, `InvalidParams` (bad base) or
+    /// `GitError`.
+    WorkspaceDiff = "workspace.diff" (WorkspaceDiffParams) -> WorktreeDiff;
+    /// Recorded runs, newest first.
+    RecorderRuns = "recorder.runs" (RecorderRunsParams) -> Vec<RunInfo>;
+    /// One page of a run's steps (text cut for listing). Fails with
+    /// `RunNotFound`.
+    RecorderSteps = "recorder.steps" (RecorderStepsParams) -> RecorderStepsResult;
+    /// One step in full. Fails with `RunNotFound` or `StepNotFound`.
+    RecorderStep = "recorder.step" (RecorderStepParams) -> StepInfo;
+    /// Diff of a step's snapshot against the previous one or the current
+    /// work tree. Fails with `RunNotFound`, `StepNotFound`,
+    /// `SnapshotUnavailable` or `RecorderError`.
+    RecorderStepDiff = "recorder.stepDiff" (RecorderStepDiffParams) -> RecorderDiffResult;
+    /// What rewinding to a step would change, with the token to confirm it.
+    /// Fails like `recorder.stepDiff`.
+    RecorderRewindPreview = "recorder.rewindPreview" (RecorderRewindParams) -> RewindPreview;
+    /// Restore the work tree to a step (a safety snapshot is taken first).
+    /// Fails with `RewindConflict` (tree changed since the preview),
+    /// `InvalidAgentState` (an agent is working there) or like
+    /// `recorder.stepDiff`.
+    RecorderRewind = "recorder.rewind" (RecorderRewindConfirmParams) -> RewindResult;
+    /// Start a new agent from a step's state (new worktree in a repository).
+    /// Fails like `recorder.stepDiff` and `agent.create`.
+    RecorderFork = "recorder.fork" (RecorderForkParams) -> RecorderForkResult;
+    /// Which recorded step wrote each line of a file. Fails with
+    /// `InvalidParams` (path outside `dir`) or `RecorderError`.
+    RecorderBlame = "recorder.blame" (RecorderBlameParams) -> BlameResult;
+    /// Write a run (steps and per-snapshot patches) as JSONL. Fails with
+    /// `RunNotFound`, `InvalidParams` (bad `dest`) or `RecorderError`.
+    RecorderExport = "recorder.export" (RecorderExportParams) -> RecorderExportResult;
+    /// Prune old runs and snapshots past the storage cap.
+    RecorderGc = "recorder.gc" (RecorderGcParams) -> GcReport;
 }
 
 #[cfg(test)]
@@ -266,7 +332,7 @@ mod tests {
         for m in METHODS {
             assert!(seen.insert(*m), "duplicate method {m}");
         }
-        assert_eq!(METHODS.len(), 23);
+        assert_eq!(METHODS.len(), 41);
     }
 
     #[test]

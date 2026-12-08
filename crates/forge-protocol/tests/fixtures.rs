@@ -85,27 +85,59 @@ fn method_fixtures_roundtrip() {
     check_method::<methods::AgentRemove>(&mut seen);
     check_method::<methods::InboxList>(&mut seen);
     check_method::<methods::InboxRespond>(&mut seen);
+    check_method::<methods::WorkspaceDetect>(&mut seen);
+    check_method::<methods::WorkspaceProjectsList>(&mut seen);
+    check_method::<methods::WorkspaceProjectsAdd>(&mut seen);
+    check_method::<methods::WorkspaceProjectsRemove>(&mut seen);
+    check_method::<methods::WorkspaceWorktreesList>(&mut seen);
+    check_method::<methods::WorkspaceWorktreesCreate>(&mut seen);
+    check_method::<methods::WorkspaceWorktreesRemove>(&mut seen);
+    check_method::<methods::WorkspaceDiff>(&mut seen);
+    check_method::<methods::RecorderRuns>(&mut seen);
+    check_method::<methods::RecorderSteps>(&mut seen);
+    check_method::<methods::RecorderStep>(&mut seen);
+    check_method::<methods::RecorderStepDiff>(&mut seen);
+    check_method::<methods::RecorderRewindPreview>(&mut seen);
+    check_method::<methods::RecorderRewind>(&mut seen);
+    check_method::<methods::RecorderFork>(&mut seen);
+    check_method::<methods::RecorderBlame>(&mut seen);
+    check_method::<methods::RecorderExport>(&mut seen);
+    check_method::<methods::RecorderGc>(&mut seen);
     for m in METHODS {
         assert!(seen.contains(&format!("{m}.request")), "{m} not covered");
     }
 }
 
 /// Extra request fixtures beyond the one pair per method.
-const EXTRA_REQUESTS: &[&str] = &["agent.create.custom.request"];
+const EXTRA_REQUESTS: &[&str] = &[
+    "agent.create.custom.request",
+    "session.create.workspace.request",
+];
+
+/// Decode an extra request fixture as method `M`'s params.
+fn extra_request<M: Method>(name: &str) -> M::Params {
+    let value = load(name);
+    let req: RpcRequest = roundtrip(name, &value);
+    assert_eq!(req.method, M::NAME, "{name}");
+    let params = req.params.clone().unwrap_or(Value::Null);
+    let p = M::parse_params(req.params).unwrap();
+    assert_eq!(serde_json::to_value(&p).unwrap(), params, "{name}");
+    p
+}
 
 #[test]
 fn extra_request_fixtures_roundtrip() {
-    let name = EXTRA_REQUESTS[0];
-    let value = load(name);
-    let req: RpcRequest = roundtrip(name, &value);
-    assert_eq!(req.method, methods::AgentCreate::NAME);
-    let params = req.params.clone().unwrap_or(Value::Null);
-    let p = methods::AgentCreate::parse_params(req.params).unwrap();
-    assert_eq!(serde_json::to_value(&p).unwrap(), params, "{name}");
+    let p = extra_request::<methods::AgentCreate>(EXTRA_REQUESTS[0]);
     assert_eq!(p.harness_id, "custom");
     assert_eq!(
         p.command.as_deref(),
         Some(&["my-agent".to_owned(), "--acp".to_owned()][..])
+    );
+    let p = extra_request::<methods::SessionCreate>(EXTRA_REQUESTS[1]);
+    assert_eq!(p.cwd, None);
+    assert_eq!(
+        p.workspace.as_deref(),
+        Some("/home/user/.local/share/forge/worktrees/3f2a9c1e/fix-login-01938c10")
     );
 }
 
@@ -123,6 +155,14 @@ const EVENT_KINDS: &[(&str, Option<Topic>)] = &[
     ("agentRemoved", Some(Topic::Agents)),
     ("inboxItemAdded", Some(Topic::Inbox)),
     ("inboxItemResolved", Some(Topic::Inbox)),
+    ("projectAdded", Some(Topic::Workspace)),
+    ("projectRemoved", Some(Topic::Workspace)),
+    ("worktreeAdded", Some(Topic::Workspace)),
+    ("worktreeUpdated", Some(Topic::Workspace)),
+    ("worktreeRemoved", Some(Topic::Workspace)),
+    ("recorderRunChanged", Some(Topic::Recorder)),
+    ("recorderStepAdded", Some(Topic::Recorder)),
+    ("recorderStepUpdated", Some(Topic::Recorder)),
     ("resync", None),
 ];
 
@@ -134,6 +174,15 @@ const ERROR_CASES: &[(&str, ErrorCode)] = &[
     ("sessionNotFound", ErrorCode::SessionNotFound),
     ("agentNotFound", ErrorCode::AgentNotFound),
     ("harnessUnavailable", ErrorCode::HarnessUnavailable),
+    ("projectNotFound", ErrorCode::ProjectNotFound),
+    ("worktreeNotFound", ErrorCode::WorktreeNotFound),
+    ("worktreeBusy", ErrorCode::WorktreeBusy),
+    ("notARepository", ErrorCode::NotARepository),
+    ("runNotFound", ErrorCode::RunNotFound),
+    ("stepNotFound", ErrorCode::StepNotFound),
+    ("snapshotUnavailable", ErrorCode::SnapshotUnavailable),
+    ("rewindConflict", ErrorCode::RewindConflict),
+    ("recorderError", ErrorCode::RecorderError),
 ];
 
 #[test]

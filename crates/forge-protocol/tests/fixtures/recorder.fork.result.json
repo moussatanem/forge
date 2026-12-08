@@ -1,0 +1,42 @@
+{
+  "jsonrpc": "2.0",
+  "id": 66,
+  "result": {
+    "agent": {
+      "id": "01938d10-5e6f-7071-8283-9e0f1a2b3c45",
+      "name": "Demo fork",
+      "harnessId": "demo-alt",
+      "status": "starting",
+      "cwd": "/home/user/.local/share/forge/worktrees/3f2a9c1e/fork-demo-01938d10",
+      "worktree": {
+        "path": "/home/user/.local/share/forge/worktrees/3f2a9c1e/fork-demo-01938d10",
+        "branch": "forge/fork-demo-01938d10",
+        "repo": "/home/user/project"
+      },
+      "capabilities": {
+        "acp": true,
+        "permissions": true,
+        "structuredUpdates": true,
+        "liveTerminal": false,
+        "cancel": true,
+        "loadSession": false,
+        "resume": false,
+        "mcpHttp": false,
+        "mcpOverAcp": false,
+        "usage": true,
+        "cost": false,
+        "contextWindow": true
+      },
+      "createdAt": 1765190560200.5,
+      "workspace": "/home/user/.local/share/forge/worktrees/3f2a9c1e/fork-demo-01938d10",
+      "runId": "01938d10-2b3c-7d4e-9f50-6b7c8d9e0f12"
+    },
+    "runId": "01938d10-2b3c-7d4e-9f50-6b7c8d9e0f12",
+    "worktree": {
+      "path": "/home/user/.local/share/forge/worktrees/3f2a9c1e/fork-demo-01938d10",
+      "branch": "forge/fork-demo-01938d10",
+      "repo": "/home/user/project"
+    },
+    "primerPath": "/home/user/.local/share/forge/worktrees/3f2a9c1e/fork-demo-01938d10/forge-fork-context.md"
+  }
+}

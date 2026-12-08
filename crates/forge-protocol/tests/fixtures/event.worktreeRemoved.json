@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "kind": "worktreeRemoved",
+    "project": "/home/user/project",
+    "path": "/home/user/.local/share/forge/worktrees/3f2a9c1e/fix-login-01938c10"
+  }
+}

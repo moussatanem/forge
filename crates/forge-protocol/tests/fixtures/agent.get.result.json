@@ -173,6 +173,30 @@
         "seq": 12,
         "at": 1765190501900.25,
         "update": {
+          "kind": "toolCall",
+          "toolCallId": "call-4",
+          "title": "Run make test",
+          "toolKind": "execute",
+          "status": "pending",
+          "locations": [],
+          "content": [],
+          "command": "make test"
+        }
+      },
+      {
+        "seq": 13,
+        "at": 1765190502000.25,
+        "update": {
+          "kind": "toolCallUpdate",
+          "toolCallId": "call-4",
+          "status": "inProgress",
+          "command": "make test"
+        }
+      },
+      {
+        "seq": 14,
+        "at": 1765190502100.25,
+        "update": {
           "kind": "usage",
           "used": 5120,
           "size": 200000,
@@ -183,8 +207,8 @@
         }
       },
       {
-        "seq": 13,
-        "at": 1765190502000.25,
+        "seq": 15,
+        "at": 1765190502200.25,
         "update": {
           "kind": "stderr",
           "text": "warning: telemetry disabled\n[truncated: 1048576 more bytes]"
@@ -193,6 +217,6 @@
       }
     ],
     "more": true,
-    "nextSeq": 13
+    "nextSeq": 15
   }
 }

@@ -23,14 +23,14 @@ use std::time::Duration;
 use forge_agents::adapter::{
     AgentCommand, AgentEvent, ExitInfo, PermReqId, PermissionPayload, PtyHost,
 };
+use forge_agents::primer::PrimerDelivery;
 use forge_agents::status::{Transition, next};
 use forge_agents::{DetectConfig, HarnessUnavailable, Registry, ResolveOptions, ResolvedHarness};
 use forge_protocol::agent::{
     AGENT_GET_MAX_LIMIT, AGENT_GET_PAGE_BYTES, AgentCreateParams, AgentGetResult, AgentId,
-    AgentInfo, AgentLocation, AgentStatus, AgentUpdate, AgentUpdateRecord, GitErrorData,
-    HarnessInfo, HarnessKind, HarnessUnavailableData, MAX_AGENTS, MAX_PROMPT_BYTES,
-    TRANSCRIPT_MAX_BYTES, TRANSCRIPT_MAX_UPDATES, ToolCallStatus, ToolContent, ToolKind,
-    WorktreeInfo,
+    AgentInfo, AgentLocation, AgentStatus, AgentUpdate, AgentUpdateRecord, HarnessInfo,
+    HarnessKind, HarnessUnavailableData, MAX_AGENTS, MAX_PROMPT_BYTES, TRANSCRIPT_MAX_BYTES,
+    TRANSCRIPT_MAX_UPDATES, ToolCallStatus, ToolContent, ToolKind, WorktreeInfo,
 };
 use forge_protocol::event::Event;
 use forge_protocol::inbox::{InboxDecision, InboxItem, InboxItemId, InboxKind};
@@ -39,7 +39,9 @@ use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::inbox::Inbox;
 use crate::limits::cap_update;
+use crate::recorder_svc::{AgentRun, RecorderSvc};
 use crate::session_mgr::{SessionManager, lock, now_ms};
+use crate::workspace::{check_clean, check_dir, git_err, path_hash, short_id, slug};
 
 /// Overrides where the Demo agent binary is found (debug builds only,
 /// D-034).
@@ -67,8 +69,6 @@ const ERROR_TAIL_CHARS: usize = 2000;
 const MAX_TRACKED_TOOL_CALLS: usize = 4096;
 /// Most paths in one `filesChanged` snapshot.
 const MAX_FILES: usize = 10_000;
-/// Longest branch slug taken from the agent name.
-const MAX_SLUG: usize = 24;
 
 fn err(code: ErrorCode, msg: impl Into<String>) -> RpcError {
     RpcError::new(code, msg)
@@ -436,9 +436,18 @@ struct Agent {
 struct Hub {
     events: broadcast::Sender<Event>,
     inbox: Arc<Inbox>,
+    /// The flight recorder, once wired ([`AgentManager::set_recorder`]).
+    recorder: std::sync::OnceLock<Arc<RecorderSvc>>,
 }
 
 impl Hub {
+    /// Tells the recorder (never blocks).
+    fn observe(&self, agent: &AgentId, o: forge_recorder::Observation) {
+        if let Some(r) = self.recorder.get() {
+            r.observe(agent, o);
+        }
+    }
+
     fn publish(&self, st: &AgentState, event: Event) {
         if !st.removed {
             // No subscribers is fine.
@@ -451,8 +460,12 @@ impl Hub {
         if st.info.status == status && st.info.activity == activity {
             return;
         }
+        let changed = st.info.status != status;
         st.info.status = status;
         st.info.activity.clone_from(&activity);
+        if changed && !st.removed {
+            self.observe(&st.info.id, forge_recorder::Observation::Status(status));
+        }
         let ev = Event::AgentStatusChanged {
             id: st.info.id.clone(),
             status,
@@ -486,6 +499,12 @@ impl Hub {
 
     fn record(&self, st: &mut AgentState, update: AgentUpdate) {
         let rec = st.transcript.push(update);
+        if !st.removed {
+            self.observe(
+                &st.info.id,
+                forge_recorder::Observation::Update(rec.clone()),
+            );
+        }
         let ev = Event::AgentUpdate {
             id: st.info.id.clone(),
             seq: rec.seq,
@@ -515,7 +534,11 @@ impl Hub {
                 status_name(st.info.status)
             ))
         })?;
-        try_command(cmd, AgentCommand::Prompt(text))?;
+        try_command(cmd, AgentCommand::Prompt(text.clone()))?;
+        self.observe(
+            &st.info.id,
+            forge_recorder::Observation::PromptSent { text },
+        );
         self.set_status(st, to, None);
         Ok(())
     }
@@ -807,6 +830,10 @@ fn on_exit(hub: &Hub, agent: &Agent, info: ExitInfo) {
     tracing::info!(agent = %agent.id, status = ?to, code = ?info.code, signal = ?info.signal,
         "agent exited");
     drop(st);
+    if let Some(r) = hub.recorder.get() {
+        r.observe(&agent.id, forge_recorder::Observation::Status(to));
+        r.agent_exited(&agent.id);
+    }
     agent.done.send_replace(true);
 }
 
@@ -831,6 +858,25 @@ pub(crate) struct AgentOptions {
     pub(crate) sessions: Option<Arc<SessionManager>>,
 }
 
+/// Daemon-side extras of [`AgentManager::create_with`].
+#[derive(Debug, Default)]
+pub(crate) struct CreateExtra {
+    /// A prepared fork: the agent's run starts from its baseline.
+    pub(crate) fork: Option<forge_recorder::PreparedFork>,
+    /// Context for the agent's first turn (replaces `prompt`).
+    pub(crate) primer: Option<String>,
+    /// Patterns left out of the agent's run snapshots.
+    pub(crate) extra_excludes: Vec<String>,
+}
+
+/// A created agent.
+#[derive(Debug)]
+pub(crate) struct Created {
+    pub(crate) info: AgentInfo,
+    /// The primer file written for it, if its harness needed one.
+    pub(crate) primer_path: Option<PathBuf>,
+}
+
 /// A worktree made for a new agent, undone if the launch fails.
 #[derive(Debug)]
 struct NewWorktree {
@@ -839,98 +885,6 @@ struct NewWorktree {
     cwd: PathBuf,
     /// Branch created for it (deleted again on rollback).
     created_branch: Option<String>,
-}
-
-fn git_err(context: &str, e: &forge_git::GitError) -> RpcError {
-    let data = GitErrorData {
-        stderr: e.stderr().map(|s| s.trim().to_owned()),
-        dirty: None,
-    };
-    err(ErrorCode::GitError, format!("{context}: {e}"))
-        .with_data(serde_json::to_value(data).unwrap_or_default())
-}
-
-/// Stable short hash of a path (FNV-1a 64), for directory names.
-fn path_hash(p: &Path) -> String {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in p.as_os_str().as_encoded_bytes() {
-        h ^= u64::from(*b);
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("{h:016x}")
-}
-
-/// Lower-case ASCII slug for branch names: `[a-z0-9-]`, no leading,
-/// trailing or doubled dashes; `agent` when nothing is left.
-fn slug(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.chars() {
-        if c.is_ascii_alphanumeric() {
-            if out.len() >= MAX_SLUG {
-                break;
-            }
-            out.push(c.to_ascii_lowercase());
-        } else if !out.is_empty() && !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    let out = out.trim_end_matches('-');
-    if out.is_empty() {
-        "agent".to_owned()
-    } else {
-        out.to_owned()
-    }
-}
-
-/// Checks that `path` is an absolute directory; returns it canonicalized
-/// (macOS temp dirs live behind the `/var` -> `/private/var` symlink).
-async fn check_dir(path: &str) -> Result<PathBuf, RpcError> {
-    let dir = PathBuf::from(path);
-    let bad = || {
-        err(
-            ErrorCode::InvalidParams,
-            format!("{path} is not an absolute directory"),
-        )
-    };
-    if !dir.is_absolute() {
-        return Err(bad());
-    }
-    let meta = tokio::fs::metadata(&dir).await.map_err(|_| bad())?;
-    if !meta.is_dir() {
-        return Err(bad());
-    }
-    tokio::fs::canonicalize(&dir).await.map_err(|_| bad())
-}
-
-/// `GitError` listing the dirty files when the worktree has changes.
-async fn check_clean(path: &Path) -> Result<(), RpcError> {
-    if tokio::fs::metadata(path).await.is_err() {
-        // Already gone: nothing to lose.
-        return Ok(());
-    }
-    let dirty = forge_git::status_porcelain(path)
-        .await
-        .map_err(|e| git_err("cannot check the worktree", &e))?;
-    if dirty.is_empty() {
-        return Ok(());
-    }
-    let dirty: Vec<String> = dirty
-        .into_iter()
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect();
-    let data = GitErrorData {
-        stderr: None,
-        dirty: Some(dirty.clone()),
-    };
-    Err(err(
-        ErrorCode::GitError,
-        format!(
-            "worktree {} has {} uncommitted change(s); remove with force to discard them",
-            path.display(),
-            dirty.len()
-        ),
-    )
-    .with_data(serde_json::to_value(data).unwrap_or_default()))
 }
 
 /// Deletes an agent's worktree (its branch stays). git itself refuses a
@@ -966,12 +920,6 @@ async fn rollback_worktree(wt: &NewWorktree) {
     }
 }
 
-/// Last 8 hex digits of an agent uuid (the random part of a UUIDv7).
-fn short_id(uuid: &str) -> String {
-    let hex: String = uuid.chars().filter(char::is_ascii_hexdigit).collect();
-    hex[hex.len().saturating_sub(8)..].to_owned()
-}
-
 impl std::fmt::Debug for AgentManager {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AgentManager")
@@ -990,7 +938,11 @@ impl AgentManager {
         opts: AgentOptions,
     ) -> Arc<Self> {
         Arc::new(Self {
-            hub: Arc::new(Hub { events, inbox }),
+            hub: Arc::new(Hub {
+                events,
+                inbox,
+                recorder: std::sync::OnceLock::new(),
+            }),
             agents: Mutex::new(BTreeMap::new()),
             harnesses,
             pty_host,
@@ -1001,6 +953,11 @@ impl AgentManager {
 
     pub(crate) fn inbox(&self) -> &Inbox {
         &self.hub.inbox
+    }
+
+    /// Wires the flight recorder (once).
+    pub(crate) fn set_recorder(&self, r: Arc<RecorderSvc>) {
+        let _ = self.hub.recorder.set(r);
     }
 
     fn get_agent(&self, id: &AgentId) -> Result<Arc<Agent>, RpcError> {
@@ -1017,6 +974,18 @@ impl AgentManager {
 
     /// `agent.create`.
     pub(crate) async fn create(&self, p: AgentCreateParams) -> Result<AgentInfo, RpcError> {
+        self.create_with(p, CreateExtra::default())
+            .await
+            .map(|c| c.info)
+    }
+
+    /// `agent.create` with daemon-side extras (a fork's prepared run and
+    /// primer).
+    pub(crate) async fn create_with(
+        &self,
+        p: AgentCreateParams,
+        mut extra: CreateExtra,
+    ) -> Result<Created, RpcError> {
         if let Some(text) = &p.prompt {
             check_prompt(text)?;
         }
@@ -1051,6 +1020,22 @@ impl AgentManager {
         if plan.kind == HarnessKind::Demo {
             plan.args.extend(fake_agent_args());
         }
+        // A primer goes in as the first prompt, or in a file for harnesses
+        // that cannot take one (never typed into a terminal).
+        let mut prompt = p.prompt.clone();
+        let mut primer_file = None;
+        if let Some(primer) = extra.primer.take() {
+            match adapter.primer_delivery(&primer) {
+                PrimerDelivery::InitialPrompt => {
+                    check_prompt(&primer)?;
+                    prompt = Some(primer);
+                }
+                PrimerDelivery::File(_) => {
+                    prompt = None;
+                    primer_file = Some(primer);
+                }
+            }
+        }
 
         let uuid = uuid::Uuid::now_v7().to_string();
         let id = AgentId(uuid.clone());
@@ -1069,16 +1054,87 @@ impl AgentManager {
             }
         };
         let in_repo = worktree.is_some() || forge_git::is_repo(&cwd).await;
+        // Grouping (D-054): its own worktree, else the work tree it runs in.
+        let workspace = match &worktree {
+            Some(wt) => Some(wt.info.path.clone()),
+            None if in_repo => forge_git::repo_root(&cwd)
+                .await
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned()),
+            None => None,
+        };
+        let primer_path = match primer_file {
+            Some(text) => {
+                let dir = cwd.clone();
+                let written = tokio::task::spawn_blocking(move || {
+                    forge_agents::primer::write_primer_file(&dir, &text)
+                })
+                .await
+                .map_err(|e| err(ErrorCode::InternalError, e.to_string()))
+                .and_then(|r| {
+                    r.map_err(|e| err(ErrorCode::SpawnFailed, format!("fork primer: {e}")))
+                });
+                match written {
+                    Ok(path) => Some(path),
+                    Err(e) => {
+                        if let Some(wt) = &worktree {
+                            rollback_worktree(wt).await;
+                        }
+                        return Err(e);
+                    }
+                }
+            }
+            None => None,
+        };
+        // The flight recorder starts the run before the agent can change
+        // anything (its baseline snapshot).
+        let run = match self.hub.recorder.get() {
+            Some(r) => {
+                let run = r
+                    .start_agent(AgentRun {
+                        agent_id: id.clone(),
+                        agent_name: name.clone(),
+                        harness_id: p.harness_id.clone(),
+                        harness_kind: plan.kind,
+                        dir: cwd.clone(),
+                        worktree: worktree.as_ref().map(|w| w.info.clone()),
+                        fork: extra.fork.take(),
+                        extra_excludes: std::mem::take(&mut extra.extra_excludes),
+                    })
+                    .await;
+                if run.is_some()
+                    && let Some(text) = &prompt
+                {
+                    r.observe(
+                        &id,
+                        forge_recorder::Observation::PromptSent { text: text.clone() },
+                    );
+                }
+                run.map(|i| i.id)
+            }
+            None => None,
+        };
+        // The agent's own terminal (spawned during `launch`) gets the tag too.
+        if let Some(s) = &self.opts.sessions {
+            s.set_owner_workspace(&id, workspace.clone());
+        }
 
         let (ev_tx, ev_rx) = mpsc::channel(EVENT_QUEUE);
         // The adapter sends the first prompt itself, when and how it is safe
         // for the harness (a command-line argument, or typed only once the
         // harness is known to wait at its input prompt, never into a
         // dialog).
-        let spec = plan.launch_spec(id.clone(), cwd.clone(), p.prompt.clone());
-        let handle = match adapter.launch(spec, self.pty_host.clone(), ev_tx) {
+        let spec = plan.launch_spec(id.clone(), cwd.clone(), prompt);
+        let launched = adapter.launch(spec, self.pty_host.clone(), ev_tx);
+        if let Some(s) = &self.opts.sessions {
+            s.set_owner_workspace(&id, None);
+        }
+        let handle = match launched {
             Ok(h) => h,
             Err(e) => {
+                if let Some(r) = self.hub.recorder.get() {
+                    r.agent_exited(&id);
+                }
                 if let Some(wt) = &worktree {
                     rollback_worktree(wt).await;
                 }
@@ -1100,6 +1156,8 @@ impl AgentManager {
             capabilities: adapter.capabilities(),
             created_at: now_ms(),
             last_error: None,
+            workspace,
+            run_id: run,
         };
         let (done, _) = watch::channel(false);
         let agent = Arc::new(Agent {
@@ -1129,7 +1187,7 @@ impl AgentManager {
         let (scan_tx, scan_rx) = mpsc::channel(1);
         tokio::spawn(run_scanner(self.hub.clone(), agent.clone(), scan_rx));
         tokio::spawn(run_actor(self.hub.clone(), agent, ev_rx, scan_tx));
-        Ok(info)
+        Ok(Created { info, primer_path })
     }
 
     /// Creates the worktree for a new agent (D-041).
@@ -1745,6 +1803,7 @@ mod tests {
                             status: forge_protocol::agent::ToolCallStatus::InProgress,
                             locations: loc,
                             content: vec![],
+                            command: None,
                         }),
                         AgentUpdate::ToolCallUpdate(ToolCallUpdate {
                             tool_call_id: format!("e-{name}"),
@@ -1753,6 +1812,7 @@ mod tests {
                             status: Some(forge_protocol::agent::ToolCallStatus::Completed),
                             locations: None,
                             content: None,
+                            command: None,
                         }),
                         AgentUpdate::ToolCall(ToolCall {
                             tool_call_id: format!("p-{name}"),
@@ -1764,6 +1824,7 @@ mod tests {
                                 line: None,
                             }],
                             content: vec![],
+                            command: None,
                         }),
                     ] {
                         let _ = events.send(AgentEvent::Update(u)).await;
@@ -2048,6 +2109,7 @@ mod tests {
                 command: Some(vec!["/bin/sh".into(), "-c".into(), "sleep 30".into()]),
                 env: Default::default(),
                 size: forge_protocol::session::TermSize { cols: 80, rows: 24 },
+                workspace: None,
             })
             .await
             .unwrap();
@@ -2123,6 +2185,7 @@ mod tests {
                     line: None,
                 }],
                 content: vec![],
+                command: None,
             })
         };
         use forge_protocol::agent::ToolCallStatus as S;
@@ -2147,21 +2210,6 @@ mod tests {
             );
         }
         assert!(t.calls.len() <= MAX_TRACKED_TOOL_CALLS);
-    }
-
-    #[test]
-    fn naming_helpers() {
-        assert_eq!(slug("Fix the Bug!"), "fix-the-bug");
-        assert_eq!(slug("  --ÄÖ--  "), "agent");
-        assert_eq!(slug(&"x".repeat(100)).len(), MAX_SLUG);
-        assert_eq!(short_id("0193b6a2-7c1d-7e00-8a1b-0123456789ab"), "456789ab");
-        let h = path_hash(Path::new("/repo"));
-        assert_eq!(h.len(), 16);
-        assert_eq!(h, path_hash(Path::new("/repo")));
-        assert_ne!(h, path_hash(Path::new("/repo2")));
-        // FNV-1a 64 of the empty input is the offset basis: the hash is
-        // fixed, not seeded per process.
-        assert_eq!(path_hash(Path::new("")), "cbf29ce484222325");
     }
 
     #[test]
@@ -2216,6 +2264,7 @@ mod tests {
                 old_text: Some(huge.clone()),
                 new_text: huge,
             })],
+            command: None,
         }));
         assert_eq!(rec.truncated, Some(true));
         assert!(serde_json::to_vec(&rec).unwrap().len() < 4096);

@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": 65,
+  "method": "recorder.rewind",
+  "params": {
+    "runId": "01938d00-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+    "seq": 4,
+    "confirmToken": "9d3c1e5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e"
+  }
+}

@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::guard;
 use crate::runner::{Peer, TurnEnd, TurnEnv, run_turn};
-use crate::scenario::{Scenario, TurnCtx, script};
+use crate::scenario::{LONG_DIR, Persona, Scenario, TurnCtx, long_next_index, plan_turn};
 
 /// Command-line options.
 #[derive(Debug, Clone)]
@@ -25,6 +25,8 @@ pub(crate) struct Options {
     pub(crate) scenario: Scenario,
     /// Delay multiplier; 0 means instant and deterministic.
     pub(crate) speed: f64,
+    /// Who the agent pretends to be.
+    pub(crate) persona: Persona,
 }
 
 #[derive(Debug)]
@@ -65,6 +67,23 @@ impl Peer for CxPeer {
     async fn ask(&self, req: RequestPermissionRequest) -> Result<RequestPermissionOutcome, Error> {
         Ok(self.cx.send_request(req).block_task().await?.outcome)
     }
+}
+
+/// Next long-scenario step number for a session rooted at `root`: one past
+/// the highest step file in [`LONG_DIR`] (1 when there is none or the
+/// directory cannot be read safely).
+fn long_next(root: &std::path::Path) -> u32 {
+    let Ok(dir) = guard::resolve_inside(root, LONG_DIR) else {
+        return 1;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 1;
+    };
+    long_next_index(
+        entries
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned()),
+    )
 }
 
 fn prompt_text(blocks: &[ContentBlock]) -> String {
@@ -140,14 +159,20 @@ pub(crate) async fn serve(opts: Options) -> Result<(), Error> {
                         None => Err(invalid("unknown session")),
                         Some(s) if s.active.is_some() => Err(invalid("a turn is already running")),
                         Some(s) => {
-                            let scenario = Scenario::from_prompt(&prompt).unwrap_or(opts.scenario);
+                            let selected = Scenario::from_prompt(&prompt);
                             let turn = u32::try_from(s.history.len() + 1).unwrap_or(u32::MAX);
-                            let steps = script(
-                                scenario,
+                            // Only the long scenario looks at the disk; a
+                            // small directory listing under the lock is fine.
+                            let long = selected.unwrap_or(opts.scenario) == Scenario::Long;
+                            let steps = plan_turn(
+                                selected,
+                                opts.scenario,
                                 TurnCtx {
                                     turn,
                                     prompt: &prompt,
                                     history: &s.history,
+                                    persona: opts.persona,
+                                    long_next: if long { long_next(&s.root) } else { 1 },
                                 },
                             );
                             s.history.push(prompt.clone());

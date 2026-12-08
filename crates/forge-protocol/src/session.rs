@@ -97,6 +97,12 @@ pub struct SessionInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub owner: Option<AgentId>,
+    /// Workspace (canonical worktree path) the session is grouped under;
+    /// absent for plain shells. Set from `session.create`, or from the agent
+    /// for an agent's own session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub workspace: Option<String>,
 }
 
 /// `session.create` parameters.
@@ -117,6 +123,12 @@ pub struct SessionCreateParams {
     pub env: BTreeMap<String, String>,
     /// Initial size.
     pub size: TermSize,
+    /// Worktree path to group the session under (echoed, canonicalised, in
+    /// `SessionInfo::workspace`). Must be an existing directory; also the
+    /// default `cwd`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub workspace: Option<String>,
 }
 
 /// `session.attach` parameters.

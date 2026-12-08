@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": 42,
+  "result": {
+    "path": "/home/user/project",
+    "name": "project",
+    "addedAt": 1765190600000.0,
+    "defaultBase": "origin/main"
+  }
+}

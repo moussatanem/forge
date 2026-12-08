@@ -1,0 +1,178 @@
+{
+  "jsonrpc": "2.0",
+  "id": 61,
+  "result": {
+    "steps": [
+      {
+        "seq": 1,
+        "at": 1765190500200.5,
+        "kind": "baseline",
+        "turn": 0,
+        "title": "Baseline",
+        "detail": {
+          "type": "baseline"
+        },
+        "snapshot": {
+          "state": "taken",
+          "commit": "1f7a3c5e9b2d4f6a8c0e1b3d5f7a9c1e3b5d7f9a",
+          "tree": "2a8b4c6d8e0f1a3b5c7d9e1f3a5b7c9d1e3f5a7b",
+          "files": 12,
+          "insertions": 340,
+          "deletions": 0,
+          "skippedPaths": [
+            "assets/demo.mp4"
+          ],
+          "reason": "file over 8 MiB"
+        },
+        "paths": [],
+        "attribution": "exact"
+      },
+      {
+        "seq": 2,
+        "at": 1765190502200.5,
+        "kind": "message",
+        "turn": 1,
+        "title": "Write DEMO.md",
+        "detail": {
+          "type": "message",
+          "role": "user",
+          "text": "Write DEMO.md"
+        },
+        "paths": []
+      },
+      {
+        "seq": 3,
+        "at": 1765190503200.5,
+        "kind": "plan",
+        "turn": 1,
+        "title": "Plan: 2 entries",
+        "detail": {
+          "type": "plan",
+          "entries": [
+            {
+              "content": "Write DEMO.md",
+              "priority": "high",
+              "status": "inProgress"
+            },
+            {
+              "content": "Run the tests",
+              "priority": "medium",
+              "status": "pending"
+            }
+          ]
+        },
+        "paths": [],
+        "promptSeq": 2
+      },
+      {
+        "seq": 4,
+        "at": 1765190504200.5,
+        "endAt": 1765190504550.75,
+        "kind": "toolCall",
+        "turn": 1,
+        "title": "Write DEMO.md",
+        "detail": {
+          "type": "toolCall",
+          "toolCallId": "call-2",
+          "toolKind": "edit",
+          "status": "completed",
+          "reasoning": "The README describes the layout."
+        },
+        "snapshot": {
+          "state": "taken",
+          "commit": "3c9d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d",
+          "tree": "4d0e6f8a0b2c4d6e8f0a2b4c6d8e0f2a4b6c8d0e",
+          "files": 1,
+          "insertions": 3,
+          "deletions": 0
+        },
+        "paths": [
+          "DEMO.md"
+        ],
+        "attribution": "exact",
+        "promptSeq": 2
+      },
+      {
+        "seq": 5,
+        "at": 1765190505200.5,
+        "kind": "permission",
+        "turn": 1,
+        "title": "Run make test",
+        "detail": {
+          "type": "permission",
+          "inboxItemId": "01938b01-2b3c-7d4e-9f50-6b7c8d9e0f12",
+          "request": "Run make test",
+          "outcome": {
+            "kind": "decision",
+            "decision": "allowOnce"
+          },
+          "by": "user"
+        },
+        "paths": [],
+        "promptSeq": 2
+      },
+      {
+        "seq": 6,
+        "at": 1765190505300.5,
+        "endAt": 1765190507100.5,
+        "kind": "command",
+        "turn": 1,
+        "title": "make test",
+        "detail": {
+          "type": "command",
+          "command": "make test",
+          "cwd": "/home/user/.local/share/forge/worktrees/3f2a9c1e/01938b00",
+          "exitCode": 2,
+          "source": "acp"
+        },
+        "snapshot": {
+          "state": "unchanged",
+          "files": 0,
+          "insertions": 0,
+          "deletions": 0
+        },
+        "paths": [],
+        "attribution": "exact",
+        "promptSeq": 2
+      },
+      {
+        "seq": 7,
+        "at": 1765190507200.5,
+        "kind": "fileChange",
+        "turn": 1,
+        "title": "Edited 2 files",
+        "detail": {
+          "type": "fileChange",
+          "excerpt": "Updated README.md\nUpdated docs/usage.md"
+        },
+        "snapshot": {
+          "state": "pending",
+          "files": 0,
+          "insertions": 0,
+          "deletions": 0
+        },
+        "paths": [
+          "README.md",
+          "docs/usage.md"
+        ],
+        "promptSeq": 2
+      },
+      {
+        "seq": 8,
+        "at": 1765190508200.5,
+        "kind": "policyDecision",
+        "turn": 1,
+        "title": "Denied network access to example.com",
+        "detail": {
+          "type": "policyDecision",
+          "rule": "network.allow",
+          "outcome": "deny"
+        },
+        "paths": [],
+        "promptSeq": 2,
+        "truncated": true
+      }
+    ],
+    "more": true
+  }
+}

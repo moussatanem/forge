@@ -5,13 +5,24 @@
 //! inside the canonical cwd of its session.
 //!
 //! ```text
-//! forge-fake-agent [--scenario NAME] [--speed FACTOR]
+//! forge-fake-agent [--scenario NAME] [--speed FACTOR] [--persona default|alt]
 //! ```
 //!
-//! Scenarios: demo (default), permission, cancel, error, slow, multi-turn. A
-//! prompt that is exactly a scenario name, or contains `#name`, overrides
-//! `--scenario` for that turn. `--speed 0` makes output instant and
-//! deterministic; the default (1) is paced for humans.
+//! Scenarios: demo (default), permission, cancel, error, slow, multi-turn,
+//! long. A prompt that is exactly a scenario name, or contains `#name`,
+//! overrides `--scenario` for that turn (the last `#name` wins). `--speed 0`
+//! makes output instant and deterministic; the default (1) is paced for
+//! humans.
+//!
+//! `long` (`#long steps=N`, default 20) makes N numbered edits: per step a
+//! thought, an edit tool call that creates `forge-long/step-NN.txt` and
+//! appends a line to `forge-long/log.md` (both reported as diffs), and a
+//! message, with a fixed 200 ms pause per step even at speed 0. Numbering
+//! continues after the highest step file already in `forge-long/`.
+//!
+//! `--persona alt` writes `alt-NN.txt`, prefixes log lines with `alt:`, and
+//! answers its first prompt with that prompt's first line and the step
+//! count it names (for fork primer tests).
 
 mod guard;
 mod runner;
@@ -20,15 +31,16 @@ mod server;
 
 use std::process::ExitCode;
 
-use scenario::Scenario;
+use scenario::{Persona, Scenario};
 use server::Options;
 
-const USAGE: &str = "usage: forge-fake-agent [--scenario demo|permission|cancel|error|slow|multi-turn] [--speed FACTOR]";
+const USAGE: &str = "usage: forge-fake-agent [--scenario demo|permission|cancel|error|slow|multi-turn|long] [--speed FACTOR] [--persona default|alt]";
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
     let mut opts = Options {
         scenario: Scenario::Demo,
         speed: 1.0,
+        persona: Persona::Default,
     };
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
@@ -56,6 +68,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, String>
                 }
                 opts.speed = s;
             }
+            "--persona" => {
+                let v = value("--persona")?;
+                opts.persona = Persona::parse(&v).ok_or_else(|| format!("unknown persona: {v}"))?;
+            }
             "-h" | "--help" => return Err(USAGE.to_owned()),
             other => return Err(format!("unknown argument: {other}\n{USAGE}")),
         }
@@ -72,9 +88,10 @@ fn main() -> ExitCode {
         }
     };
     eprintln!(
-        "forge-fake-agent: ready (scenario={}, speed={})",
+        "forge-fake-agent: ready (scenario={}, speed={}, persona={})",
         opts.scenario.name(),
-        opts.speed
+        opts.speed,
+        opts.persona.name()
     );
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -110,6 +127,7 @@ mod tests {
     fn defaults() {
         let o = parse_args(args(&[])).unwrap();
         assert_eq!(o.scenario, Scenario::Demo);
+        assert_eq!(o.persona, Persona::Default);
         assert!((o.speed - 1.0).abs() < f64::EPSILON);
     }
 
@@ -120,6 +138,9 @@ mod tests {
         assert!(o.speed.abs() < f64::EPSILON);
         let o = parse_args(args(&["--scenario=multi-turn", "--speed", "0.5"])).unwrap();
         assert_eq!(o.scenario, Scenario::MultiTurn);
+        let o = parse_args(args(&["--persona", "alt", "--scenario=long"])).unwrap();
+        assert_eq!(o.persona, Persona::Alt);
+        assert_eq!(o.scenario, Scenario::Long);
     }
 
     #[test]
@@ -129,5 +150,6 @@ mod tests {
         assert!(parse_args(args(&["--speed", "NaN"])).is_err());
         assert!(parse_args(args(&["--speed"])).is_err());
         assert!(parse_args(args(&["--bogus"])).is_err());
+        assert!(parse_args(args(&["--persona", "nope"])).is_err());
     }
 }

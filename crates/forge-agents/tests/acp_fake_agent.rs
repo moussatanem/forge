@@ -658,3 +658,157 @@ async fn process_cwd_is_separate_from_the_session_cwd() {
     assert!(!neutral.path().join("DEMO.md").exists());
     a.stop().await;
 }
+
+/// Diffs reported by the completed update of tool call `id`.
+fn diffs_of<'a>(updates: &[&'a AgentUpdate], id: &str) -> Vec<&'a forge_protocol::agent::FileDiff> {
+    updates
+        .iter()
+        .filter_map(|u| match u {
+            AgentUpdate::ToolCallUpdate(t)
+                if t.tool_call_id == id && t.status == Some(ToolCallStatus::Completed) =>
+            {
+                t.content.as_ref()
+            }
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|c| match c {
+            ToolContent::Diff(d) => Some(d),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn long_scenario_makes_numbered_edits() {
+    let started = std::time::Instant::now();
+    let mut a = launch(&[], Some("#long steps=3"));
+    a.wait_status(AgentStatus::Working).await;
+    a.wait_status(AgentStatus::Idle).await;
+    // Fixed 200 ms floor per step, even at speed 0.
+    assert!(started.elapsed() >= Duration::from_millis(600));
+
+    let labels: Vec<String> = a.updates().into_iter().map(label).collect();
+    let mut want = vec!["user".to_owned()];
+    for n in 1..=3 {
+        want.extend([
+            "thought".to_owned(),
+            format!("tool:long-{n:02}:InProgress"),
+            format!("update:long-{n:02}:Some(Completed)"),
+            "chunk".to_owned(),
+        ]);
+    }
+    assert_eq!(labels, want);
+
+    let root = a.dir.path().canonicalize().expect("canonical tempdir");
+    let updates = a.updates();
+    for n in 1..=3 {
+        let call = updates
+            .iter()
+            .find_map(|u| match u {
+                AgentUpdate::ToolCall(t) if t.tool_call_id == format!("long-{n:02}") => Some(t),
+                _ => None,
+            })
+            .expect("tool call");
+        assert_eq!(call.tool_kind, ToolKind::Edit);
+        let step = root.join(format!("forge-long/step-{n:02}.txt"));
+        assert_eq!(PathBuf::from(&call.locations[0].path), step);
+        let diffs = diffs_of(&updates, &format!("long-{n:02}"));
+        assert_eq!(diffs.len(), 2, "step {n}");
+        assert_eq!(PathBuf::from(&diffs[0].path), step);
+        assert!(diffs[0].old_text.is_none());
+        assert_eq!(
+            PathBuf::from(&diffs[1].path),
+            root.join("forge-long/log.md")
+        );
+        assert_eq!(diffs[1].old_text.is_some(), n > 1);
+        assert!(step.is_file());
+    }
+    let log = std::fs::read_to_string(root.join("forge-long/log.md")).expect("log.md");
+    assert_eq!(
+        log.lines().collect::<Vec<_>>(),
+        [
+            "step 01: forge-long/step-01.txt",
+            "step 02: forge-long/step-02.txt",
+            "step 03: forge-long/step-03.txt"
+        ]
+    );
+    a.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn demo_alt_echoes_primer_then_continues_numbering() {
+    use forge_agents::{DetectConfig, Registry, ResolveOptions};
+
+    // Explicit, empty PATH: only the configured Demo binary can resolve.
+    let empty_path = tempfile::tempdir().expect("tempdir");
+    let reg = Registry::new(
+        DetectConfig::new(empty_path.path().as_os_str().to_owned())
+            .with_demo_program(Some(fake_agent_bin().to_path_buf())),
+    );
+    let resolved = reg
+        .resolve("demo-alt", &ResolveOptions::default())
+        .await
+        .expect("demo-alt resolves to the fake agent");
+    assert_eq!(resolved.plan.program, fake_agent_bin());
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    // A rewound worktree: eight steps already on disk.
+    std::fs::create_dir(dir.path().join("forge-long")).expect("mkdir");
+    for n in 1..=8 {
+        std::fs::write(dir.path().join(format!("forge-long/step-{n:02}.txt")), "x").expect("seed");
+    }
+    std::fs::write(dir.path().join("forge-long/log.md"), "step 08\n").expect("seed log");
+
+    let primer = "Forked from run r1 of Demo agent at step 8.\n\nContext follows.";
+    let mut spec = resolved.plan.launch_spec(
+        AgentId::from("alt-agent"),
+        dir.path().to_path_buf(),
+        Some(primer.to_owned()),
+    );
+    spec.args.extend(["--speed", "0"].map(OsString::from));
+    let (tx, rx) = mpsc::channel(1024);
+    let handle = resolved
+        .adapter
+        .launch(spec, Arc::new(NoPtyHost), tx)
+        .expect("launch");
+    let mut a = Running {
+        handle,
+        events: rx,
+        dir,
+        seen: Vec::new(),
+    };
+    a.wait_status(AgentStatus::Working).await;
+    a.wait_status(AgentStatus::Idle).await;
+    let reply: String = a
+        .updates()
+        .into_iter()
+        .filter_map(|u| match u {
+            AgentUpdate::AgentMessageChunk { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reply,
+        "Primer: Forked from run r1 of Demo agent at step 8.\nResuming from step 8.\n"
+    );
+    // The primer alone selects no scenario: nothing was written.
+    assert!(
+        !a.updates()
+            .iter()
+            .any(|u| matches!(u, AgentUpdate::ToolCall(_)))
+    );
+
+    a.send(AgentCommand::Prompt("#long steps=2".to_owned()))
+        .await;
+    a.wait_status(AgentStatus::Working).await;
+    a.wait_status(AgentStatus::Idle).await;
+    let root = a.dir.path().to_path_buf();
+    assert!(root.join("forge-long/alt-09.txt").is_file());
+    assert!(root.join("forge-long/alt-10.txt").is_file());
+    assert_eq!(
+        std::fs::read_to_string(root.join("forge-long/log.md")).expect("log"),
+        "step 08\nalt: step 09: forge-long/alt-09.txt\nalt: step 10: forge-long/alt-10.txt\n"
+    );
+    a.stop().await;
+}

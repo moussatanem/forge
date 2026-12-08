@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 65,
+  "error": {
+    "code": -32023,
+    "message": "the work tree changed since the preview; preview again"
+  }
+}

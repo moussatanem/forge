@@ -28,7 +28,8 @@
         "contextWindow": true
       },
       "createdAt": 1765190500123.5,
-      "activity": "Editing DEMO.md"
+      "activity": "Editing DEMO.md",
+      "runId": "01938d00-1a2b-7c3d-8e4f-5a6b7c8d9e01"
     },
     {
       "id": "01938b00-3c4d-7e5f-a061-7c8d9e0f1a23",
@@ -51,7 +52,8 @@
         "cost": false,
         "contextWindow": false
       },
-      "createdAt": 1765190400000.0
+      "createdAt": 1765190400000.0,
+      "workspace": "/home/user/project"
     },
     {
       "id": "01938b00-4d5e-7f60-b172-8d9e0f1a2b34",

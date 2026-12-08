@@ -16,6 +16,7 @@ forge-agents = { path = "crates/forge-agents" }
 forge-git = { path = "crates/forge-git" }
 forge-protocol = { path = "crates/forge-protocol" }
 forge-pty = { path = "crates/forge-pty" }
+forge-recorder = { path = "crates/forge-recorder" }
 landlock = "0.4"
 libc = "0.2"
 tempfile = "3"

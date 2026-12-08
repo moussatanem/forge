@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentId, AgentInfo, AgentStatus, AgentUpdate};
 use crate::inbox::{InboxItem, InboxItemId, InboxResolution};
+use crate::recorder::{RunId, RunInfo, StepInfo};
 use crate::session::{SessionId, SessionInfo};
+use crate::workspace::{Project, WorktreeEntry};
 
 /// Why the daemon detached a channel on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -33,6 +35,10 @@ pub enum Topic {
     Agents,
     /// Inbox items added and resolved.
     Inbox,
+    /// Projects and worktrees added, changed and removed.
+    Workspace,
+    /// Flight recorder runs and steps.
+    Recorder,
 }
 
 /// A daemon event.
@@ -149,13 +155,62 @@ pub enum Event {
         #[cfg_attr(feature = "ts", ts(flatten))]
         resolution: InboxResolution,
     },
+    /// A project was added.
+    ProjectAdded {
+        /// The new project.
+        project: Project,
+    },
+    /// A project was forgotten.
+    ProjectRemoved {
+        /// Project path.
+        path: String,
+    },
+    /// A worktree appeared: one being created (state `creating`) or one found
+    /// on disk (state `ready`).
+    WorktreeAdded {
+        /// The worktree.
+        worktree: WorktreeEntry,
+    },
+    /// A worktree changed (e.g. `creating` to `ready` or `failed`, or
+    /// `removing`).
+    WorktreeUpdated {
+        /// The worktree as it is now.
+        worktree: WorktreeEntry,
+    },
+    /// A worktree was removed (or a failed entry dismissed).
+    WorktreeRemoved {
+        /// Project it belonged to.
+        project: String,
+        /// Worktree path.
+        path: String,
+    },
+    /// A run started, ended or changed (step count, head, ...).
+    RecorderRunChanged {
+        /// The run as it is now.
+        run: RunInfo,
+    },
+    /// A step was recorded (list form: text cut as in `recorder.steps`).
+    RecorderStepAdded {
+        /// Run.
+        run_id: RunId,
+        /// The new step.
+        step: StepInfo,
+    },
+    /// A recorded step changed (e.g. its snapshot was taken or merged).
+    RecorderStepUpdated {
+        /// Run.
+        run_id: RunId,
+        /// The step as it is now (list form).
+        step: StepInfo,
+    },
     /// This connection missed events (it fell behind the daemon's event
     /// stream, or an event was too large to send). Sent only to the affected
     /// connection, whatever its subscriptions, and only for topics it is
     /// subscribed to. The client must reload the state of each listed topic
     /// with the list methods (`session.list`; `agent.list` and `agent.get`
-    /// with its `sinceSeq`; `inbox.list`) instead of relying on the events
-    /// it received so far.
+    /// with its `sinceSeq`; `inbox.list`; `workspace.projects.list` and
+    /// `workspace.worktrees.list`; `recorder.runs` and `recorder.steps`)
+    /// instead of relying on the events it received so far.
     Resync {
         /// Topics whose events may have been lost, sorted.
         topics: Vec<Topic>,
@@ -178,6 +233,14 @@ impl Event {
             | Event::AgentUpdate { .. }
             | Event::AgentRemoved { .. } => Topic::Agents,
             Event::InboxItemAdded { .. } | Event::InboxItemResolved { .. } => Topic::Inbox,
+            Event::ProjectAdded { .. }
+            | Event::ProjectRemoved { .. }
+            | Event::WorktreeAdded { .. }
+            | Event::WorktreeUpdated { .. }
+            | Event::WorktreeRemoved { .. } => Topic::Workspace,
+            Event::RecorderRunChanged { .. }
+            | Event::RecorderStepAdded { .. }
+            | Event::RecorderStepUpdated { .. } => Topic::Recorder,
             Event::Resync { .. } => return None,
         })
     }

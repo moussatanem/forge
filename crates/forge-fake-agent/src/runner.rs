@@ -85,6 +85,12 @@ pub(crate) async fn run_turn<P: Peer>(
                     return Ok(TurnEnd::Stop(StopReason::Cancelled));
                 }
             }
+            Step::Floor(ms) => {
+                tokio::select! {
+                    () = tokio::time::sleep(Duration::from_millis(ms)) => {}
+                    () = cancel.cancelled() => return Ok(TurnEnd::Stop(StopReason::Cancelled)),
+                }
+            }
             Step::Plan(items) => {
                 let entries = items
                     .into_iter()
@@ -143,6 +149,31 @@ pub(crate) async fn run_turn<P: Peer>(
                     Ok(path) => ToolCallUpdateFields::new()
                         .status(ToolCallStatus::Completed)
                         .content(vec![ToolCallContent::Diff(Diff::new(path, content))]),
+                    Err(msg) => ToolCallUpdateFields::new()
+                        .status(ToolCallStatus::Failed)
+                        .content(vec![ToolCallContent::from(text(msg))]),
+                };
+                peer.update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                    id, fields,
+                )))?;
+            }
+            Step::LongWrite {
+                id,
+                rel,
+                content,
+                log_rel,
+                log_line,
+            } => {
+                let fields = match long_write(&env.root, &rel, &content, &log_rel, &log_line).await
+                {
+                    Ok(diffs) => ToolCallUpdateFields::new()
+                        .status(ToolCallStatus::Completed)
+                        .content(
+                            diffs
+                                .into_iter()
+                                .map(ToolCallContent::Diff)
+                                .collect::<Vec<_>>(),
+                        ),
                     Err(msg) => ToolCallUpdateFields::new()
                         .status(ToolCallStatus::Failed)
                         .content(vec![ToolCallContent::from(text(msg))]),
@@ -249,6 +280,56 @@ async fn read_file(root: &Path, rel: &str) -> (ToolCallStatus, String) {
     }
 }
 
+/// One long-scenario edit: makes the parent directory of `rel` (inside the
+/// root), creates `rel` with `content` (never overwriting), then appends
+/// `log_line` and a newline to `log_rel`. Returns the diffs of both files.
+/// When `rel` cannot be created the log is left untouched.
+async fn long_write(
+    root: &Path,
+    rel: &str,
+    content: &str,
+    log_rel: &str,
+    log_line: &str,
+) -> Result<Vec<Diff>, String> {
+    use tokio::io::AsyncWriteExt;
+    for dir in [rel, log_rel]
+        .iter()
+        .filter_map(|r| r.rsplit_once('/').map(|(d, _)| d))
+    {
+        let path = guard::resolve_inside(root, dir).map_err(|e| e.to_string())?;
+        match tokio::fs::create_dir(&path).await {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir() => {}
+            Err(e) => return Err(format!("cannot create {dir}: {e}")),
+        }
+    }
+    let file = write_file(root, rel, content).await?;
+    let log = guard::resolve_inside(root, log_rel).map_err(|e| e.to_string())?;
+    let old = match tokio::fs::read_to_string(&log).await {
+        Ok(t) => Some(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("cannot read {log_rel}: {e}")),
+    };
+    let mut f = tokio::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&log)
+        .await
+        .map_err(|e| format!("cannot open {log_rel}: {e}"))?;
+    let line = format!("{log_line}\n");
+    f.write_all(line.as_bytes())
+        .await
+        .map_err(|e| format!("cannot write {log_rel}: {e}"))?;
+    f.flush()
+        .await
+        .map_err(|e| format!("cannot write {log_rel}: {e}"))?;
+    let new = format!("{}{line}", old.as_deref().unwrap_or(""));
+    Ok(vec![
+        Diff::new(file, content.to_owned()),
+        Diff::new(log, new).old_text(old),
+    ])
+}
+
 /// Creates `rel` inside `root` with `content` and returns its path. Never
 /// overwrites: the file is opened with `create_new` (`O_EXCL`, which also
 /// refuses a symlink in its place), so an existing file, the user's or an
@@ -351,6 +432,8 @@ mod tests {
             turn: 1,
             prompt: "go",
             history: &[],
+            persona: crate::scenario::Persona::Default,
+            long_next: 1,
         }
     }
 
@@ -552,5 +635,161 @@ mod tests {
             .await
             .unwrap();
         assert!(!target.exists());
+    }
+
+    fn long_ctx(prompt: &'static str, long_next: u32, alt: bool) -> TurnCtx<'static> {
+        TurnCtx {
+            prompt,
+            long_next,
+            persona: if alt {
+                crate::scenario::Persona::Alt
+            } else {
+                crate::scenario::Persona::Default
+            },
+            turn: 2,
+            ..ctx()
+        }
+    }
+
+    #[tokio::test]
+    async fn long_writes_files_log_and_diffs_with_a_floor_per_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::guard::canonical_root(dir.path()).unwrap();
+        let peer = Recorder::new(None);
+        let started = std::time::Instant::now();
+        let end = run_turn(
+            &peer,
+            &env(&root),
+            script(Scenario::Long, long_ctx("#long steps=3", 1, false)),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        // Speed 0, yet every step waits the fixed floor.
+        assert!(started.elapsed() >= Duration::from_millis(3 * 200));
+        assert_eq!(end, TurnEnd::Stop(StopReason::EndTurn));
+        for n in 1..=3 {
+            assert!(root.join(format!("forge-long/step-{n:02}.txt")).is_file());
+        }
+        assert_eq!(
+            std::fs::read_to_string(root.join("forge-long/log.md")).unwrap(),
+            "step 01: forge-long/step-01.txt\nstep 02: forge-long/step-02.txt\n\
+             step 03: forge-long/step-03.txt\n"
+        );
+        assert_eq!(
+            peer.kinds(),
+            ["thought", "tool", "tool-update", "chunk"].repeat(3)
+        );
+        // The second edit reports two diffs: the new step file, and the log
+        // with its previous text.
+        let updates = peer.updates.lock().unwrap();
+        let diffs: Vec<Diff> = updates
+            .iter()
+            .filter_map(|u| match u {
+                SessionUpdate::ToolCallUpdate(t) if t.tool_call_id.0.as_ref() == "long-02" => {
+                    t.fields.content.clone()
+                }
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|c| match c {
+                ToolCallContent::Diff(d) => Some(d),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(diffs.len(), 2);
+        assert_eq!(diffs[0].path, root.join("forge-long/step-02.txt"));
+        assert_eq!(diffs[0].old_text, None);
+        assert_eq!(diffs[1].path, root.join("forge-long/log.md"));
+        assert_eq!(
+            diffs[1].old_text.as_deref(),
+            Some("step 01: forge-long/step-01.txt\n")
+        );
+        assert!(
+            diffs[1]
+                .new_text
+                .ends_with("step 02: forge-long/step-02.txt\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn long_alt_continues_numbering_and_prefixes_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::guard::canonical_root(dir.path()).unwrap();
+        std::fs::create_dir(root.join("forge-long")).unwrap();
+        std::fs::write(root.join("forge-long/step-08.txt"), "x").unwrap();
+        std::fs::write(root.join("forge-long/log.md"), "step 08\n").unwrap();
+        let next = crate::scenario::long_next_index(
+            std::fs::read_dir(root.join("forge-long"))
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned()),
+        );
+        assert_eq!(next, 9);
+        let peer = Recorder::new(None);
+        run_turn(
+            &peer,
+            &env(&root),
+            script(Scenario::Long, long_ctx("#long steps=2", next, true)),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(root.join("forge-long/alt-09.txt").is_file());
+        assert!(root.join("forge-long/alt-10.txt").is_file());
+        assert_eq!(
+            std::fs::read_to_string(root.join("forge-long/log.md")).unwrap(),
+            "step 08\nalt: step 09: forge-long/alt-09.txt\nalt: step 10: forge-long/alt-10.txt\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn long_write_never_overwrites_and_stays_inside() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::guard::canonical_root(dir.path()).unwrap();
+        std::fs::create_dir(root.join("forge-long")).unwrap();
+        std::fs::write(root.join("forge-long/step-01.txt"), "mine").unwrap();
+        let peer = Recorder::new(None);
+        let steps = vec![
+            Step::LongWrite {
+                id: "a".to_owned(),
+                rel: "forge-long/step-01.txt".to_owned(),
+                content: "x".to_owned(),
+                log_rel: "forge-long/log.md".to_owned(),
+                log_line: "l".to_owned(),
+            },
+            Step::LongWrite {
+                id: "b".to_owned(),
+                rel: "../escape/step-01.txt".to_owned(),
+                content: "x".to_owned(),
+                log_rel: "forge-long/log.md".to_owned(),
+                log_line: "l".to_owned(),
+            },
+        ];
+        run_turn(&peer, &env(&root), steps, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("forge-long/step-01.txt")).unwrap(),
+            "mine"
+        );
+        // A failed edit leaves the log alone.
+        assert!(!root.join("forge-long/log.md").exists());
+        assert!(!dir.path().parent().unwrap().join("escape").exists());
+        let updates = peer.updates.lock().unwrap();
+        assert_eq!(updates.len(), 2);
+        assert!(updates.iter().all(|u| matches!(u,
+            SessionUpdate::ToolCallUpdate(t) if t.fields.status == Some(ToolCallStatus::Failed))));
+    }
+
+    #[tokio::test]
+    async fn floor_is_cancellable() {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let dir = tempfile::tempdir().unwrap();
+        let peer = Recorder::new(None);
+        let end = run_turn(&peer, &env(dir.path()), vec![Step::Floor(60_000)], &cancel)
+            .await
+            .unwrap();
+        assert_eq!(end, TurnEnd::Stop(StopReason::Cancelled));
     }
 }

@@ -120,7 +120,7 @@ async fn detects_fake_harnesses_and_plans_launches() {
 
     let ids: Vec<_> = list.iter().map(|h| h.id.as_str()).collect();
     assert!(!ids.contains(&"agy"), "hidden harness listed");
-    assert_eq!(ids.len(), 10);
+    assert_eq!(ids.len(), 11);
 
     let demo_info = info(&list, "demo");
     assert!(demo_info.available);
@@ -188,7 +188,15 @@ async fn detects_fake_harnesses_and_plans_launches() {
 
     let r = reg.resolve("demo", &no_npx).await.unwrap();
     assert_eq!(r.plan.program, demo);
+    assert!(r.plan.args.is_empty());
     assert!(r.adapter.capabilities().usage && r.adapter.capabilities().cost);
+
+    // demo-alt: the same binary with the alt persona, never a real harness.
+    assert!(info(&list, "demo-alt").available);
+    let r = reg.resolve("demo-alt", &no_npx).await.unwrap();
+    assert_eq!(r.plan.program, demo);
+    assert_eq!(r.plan.args, os(&["--persona", "alt"]));
+    assert_eq!(r.plan.kind, HarnessKind::Demo);
 
     let e = reg.resolve("claude-acp", &no_npx).await.unwrap_err();
     assert!(e.reason.contains("allowNpx"), "{e}");
@@ -384,6 +392,7 @@ async fn launching_detects_only_the_requested_harness() {
     // Demo, custom commands and plain binaries: a PATH lookup, no process.
     for id in [
         "demo",
+        "demo-alt",
         "custom",
         "claude-cli",
         "codex-cli",

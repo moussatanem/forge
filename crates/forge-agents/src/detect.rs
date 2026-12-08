@@ -344,7 +344,7 @@ async fn detect_one(
     with_version: bool,
 ) -> Partial {
     match def.launch {
-        LaunchDef::Demo => {
+        LaunchDef::Demo { .. } => {
             let program = demo.filter(|p| p.is_file());
             Partial {
                 version: program.as_ref().map(|_| demo_version),
@@ -427,7 +427,7 @@ fn finish(def: &'static HarnessDef, p: Partial, node: Option<&NodeInfo>) -> Dete
     let mut version = p.version;
     let missing_reason = match (&def.launch, &p.program) {
         (LaunchDef::Custom, _) | (_, Some(_)) => None,
-        (LaunchDef::Demo, None) => {
+        (LaunchDef::Demo { .. }, None) => {
             Some("Demo agent binary (forge-fake-agent) not found".to_owned())
         }
         (LaunchDef::NodeAdapter(pin), None) => match node {

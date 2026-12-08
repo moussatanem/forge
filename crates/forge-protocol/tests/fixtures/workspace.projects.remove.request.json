@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 43,
+  "method": "workspace.projects.remove",
+  "params": {
+    "path": "/home/user/other"
+  }
+}
