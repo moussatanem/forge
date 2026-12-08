@@ -1,0 +1,26 @@
+[package]
+name = "forge-fake-agent"
+description = "Scripted ACP agent used by tests and shipped as the Demo agent. No network, no model calls."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "forge-fake-agent"
+path = "src/main.rs"
+
+[dependencies]
+agent-client-protocol = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros", "io-std", "io-util", "time", "sync", "fs"] }
+tokio-util = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros", "time", "sync"] }
+
+[lints]
+workspace = true

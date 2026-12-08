@@ -1,0 +1,25 @@
+Usage: gemini [options] [command]
+
+Gemini CLI - Launch an interactive CLI, use -p/--prompt for non-interactive mode
+
+Commands:
+  gemini      Launch Gemini CLI                                        [default]
+  gemini mcp  Manage MCP servers
+
+Options:
+  -m, --model                     Model                                   [string]
+  -p, --prompt                    Prompt. Appended to input on stdin (if any).
+                                                                          [string]
+  -s, --sandbox                   Run in sandbox?                        [boolean]
+  -d, --debug                     Run in debug mode?    [boolean] [default: false]
+  -y, --yolo                      Automatically accept all actions (aka YOLO mode, see
+                                  https://www.youtube.com/watch?v=xvFZjo5PgG0 for more
+                                  details)?                [boolean] [default: false]
+      --checkpointing             Enables checkpointing of file edits
+                                                         [boolean] [default: false]
+      --experimental-acp          Starts the agent in ACP mode           [boolean]
+      --allowed-mcp-server-names  Allowed MCP server names                 [array]
+  -e, --extensions                A list of extensions to use. If not provided, all
+                                  extensions are used.                     [array]
+  -v, --version                   Show version number                    [boolean]
+  -h, --help                      Show help                              [boolean]
