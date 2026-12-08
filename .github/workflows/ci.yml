@@ -53,6 +53,26 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # The `ts` feature (ts-rs + gen-ts bin) is off in the workspace build above.
+      - name: cargo clippy (forge-protocol, ts feature)
+        run: cargo clippy -p forge-protocol --features ts --all-targets --locked -- -D warnings
+
+      # packages/protocol-ts/src/generated is committed; it must match the Rust sources.
+      # gen-ts wipes the directory first, so porcelain catches modified, deleted and new files.
+      - name: Protocol drift check
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --locked -p forge-protocol --features ts --bin gen-ts
+          drift=$(git status --porcelain --untracked-files=all -- packages/protocol-ts/src/generated)
+          if [ -n "$drift" ]; then
+            echo "::error title=Protocol drift::packages/protocol-ts/src/generated is out of date with crates/forge-protocol. Run 'pnpm gen:protocol' and commit the result."
+            echo "$drift"
+            git --no-pager diff --stat -- packages/protocol-ts/src/generated
+            exit 1
+          fi
+          echo "Generated TypeScript protocol types are up to date."
+
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         # version comes from "packageManager" in package.json
 
@@ -169,10 +189,90 @@ jobs:
         if: matrix.node
         run: pnpm install --frozen-lockfile
 
-      - name: pnpm test
+      # Whole workspace (`pnpm -r test`): packages/protocol-ts and apps/desktop vitest suites.
+      - name: pnpm test (workspace)
         if: matrix.node
         run: pnpm test
 
       - name: pnpm build
         if: matrix.node
         run: pnpm build
+
+  # Playwright Electron smoke test against a real forged (apps/desktop/e2e/smoke.mjs).
+  # `test:e2e` builds the app itself and starts its own forged in a temp
+  # FORGE_RUNTIME_DIR from FORGE_DAEMON_BIN. Non-blocking until proven stable.
+  e2e:
+    name: e2e (${{ matrix.name }})
+    needs: lint
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-24.04
+            test-shared-key: test-linux-x64
+          - name: macos-arm64
+            os: macos-latest
+            test-shared-key: test-macos-arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (channel from rust-toolchain.toml)
+        shell: bash
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+
+      # Read-only reuse of the test job's cache (same target, debug profile).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ matrix.test-shared-key }}
+          save-if: false
+
+      - name: cargo build (forged)
+        run: cargo build --locked -p forged
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      # Electron >= 45 downloads its binary on first run (see pnpm-workspace.yaml).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: electron-${{ runner.os }}-${{ runner.arch }}-
+
+      # Ubuntu 24.04 restricts unprivileged user namespaces via AppArmor, which
+      # breaks Chromium's sandbox in Electron. CI-only relaxation on a throwaway VM.
+      # xvfb-run must exist: smoke.mjs re-execs itself under it on Linux and would
+      # otherwise fall back to an offscreen window without a real X server.
+      - name: Linux display and sandbox prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          command -v xvfb-run >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb; }
+
+      # No xvfb-run wrapper here: smoke.mjs wraps itself (same server args), so
+      # CI and local runs take the same path and Xvfb is never nested.
+      - name: pnpm test:e2e
+        env:
+          FORGE_E2E: '1'
+          FORGE_DAEMON_BIN: ${{ github.workspace }}/target/debug/forged
+        run: pnpm --filter @forge/desktop test:e2e

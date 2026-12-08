@@ -1,0 +1,5 @@
+cleaning
+  [31mremove[0m build/a.o
+  [31mremove[0m build/b.o
+  [31mremove[0m build/c.o
+[1mRemove 3 files from build/? (y/n)[0m 

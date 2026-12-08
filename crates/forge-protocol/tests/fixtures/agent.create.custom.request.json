@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": 26,
+  "method": "agent.create",
+  "params": {
+    "harnessId": "custom",
+    "location": {
+      "kind": "dir",
+      "path": "/home/user/project"
+    },
+    "command": ["my-agent", "--acp"]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "system.hello",
+  "params": {
+    "protocolVersion": 1,
+    "client": {
+      "name": "forge-desktop",
+      "version": "0.0.0"
+    },
+    "token": "5f0c3e9a7b2d4c6e8a1f3b5d7c9e0a2b4d6f8a0c2e4b6d8f0a1c3e5b7d9f1a3c"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": 67,
+  "method": "recorder.blame",
+  "params": {
+    "dir": "/home/user/.local/share/forge/worktrees/3f2a9c1e/fork-demo-01938d10",
+    "path": "forge-long/log.md"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "id": 14,
+  "error": {
+    "code": -32011,
+    "message": "harness claude-acp: claude-agent-acp not found on PATH (install: npm install -g @agentclientprotocol/claude-agent-acp)",
+    "data": {
+      "harnessId": "claude-acp",
+      "reason": "claude-agent-acp not found on PATH",
+      "installHint": "npm install -g @agentclientprotocol/claude-agent-acp",
+      "alternative": "claude-cli"
+    }
+  }
+}

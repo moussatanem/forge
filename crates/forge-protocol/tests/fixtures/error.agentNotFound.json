@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 17,
+  "error": {
+    "code": -32010,
+    "message": "no agent 01938b00-4d5e-7f60-b172-8d9e0f1a2b34"
+  }
+}

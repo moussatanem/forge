@@ -12,5 +12,27 @@ publish.workspace = true
 name = "forged"
 path = "src/main.rs"
 
+[dependencies]
+directories = { workspace = true }
+forge-agents = { workspace = true }
+forge-git = { workspace = true }
+forge-protocol = { workspace = true }
+forge-pty = { workspace = true }
+forge-recorder = { workspace = true }
+getrandom = { workspace = true }
+libc = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal", "fs"] }
+tracing = { workspace = true }
+tracing-appender = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["fmt", "std", "registry", "ansi"] }
+uuid = { workspace = true, features = ["v7"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "process"] }
+
 [lints]
 workspace = true

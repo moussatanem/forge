@@ -12,7 +12,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "pnpm -r --if-present test",
-    "build": "pnpm -r --if-present build"
+    "build": "pnpm -r --if-present build",
+    "gen:protocol": "cargo run -p forge-protocol --features ts --bin gen-ts"
   },
   "devDependencies": {
     "prettier": "^3.10.2"

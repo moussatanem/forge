@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": 46,
+  "method": "workspace.worktrees.remove",
+  "params": {
+    "path": "/home/user/.local/share/forge/worktrees/3f2a9c1e/fix-login-01938c10",
+    "force": true,
+    "deleteBranch": true
+  }
+}

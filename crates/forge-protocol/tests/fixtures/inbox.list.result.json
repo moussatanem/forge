@@ -1,0 +1,79 @@
+{
+  "jsonrpc": "2.0",
+  "id": 21,
+  "result": [
+    {
+      "id": "01938b01-2b3c-7d4e-9f50-6b7c8d9e0f12",
+      "agentId": "01938b00-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+      "kind": "permission",
+      "blockedSince": 1765190502000.5,
+      "title": "Run make test",
+      "toolCallId": "call-4",
+      "toolKind": "execute",
+      "command": "make test",
+      "paths": [
+        "/home/user/.local/share/forge/worktrees/3f2a9c1e/01938b00"
+      ],
+      "options": [
+        {
+          "optionId": "allow",
+          "name": "Allow",
+          "kind": "allowOnce"
+        },
+        {
+          "optionId": "always",
+          "name": "Always allow",
+          "kind": "allowAlways"
+        },
+        {
+          "optionId": "reject",
+          "name": "Reject",
+          "kind": "rejectOnce"
+        },
+        {
+          "optionId": "never",
+          "name": "Never",
+          "kind": "rejectAlways"
+        }
+      ]
+    },
+    {
+      "id": "01938b01-5e6f-7071-8283-9e0f1a2b3c45",
+      "agentId": "01938b00-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+      "kind": "permission",
+      "blockedSince": 1765190503000.0,
+      "title": "Write DEMO.md",
+      "toolCallId": "call-2",
+      "toolKind": "edit",
+      "paths": [
+        "/home/user/.local/share/forge/worktrees/3f2a9c1e/01938b00/DEMO.md"
+      ],
+      "diff": {
+        "path": "/home/user/.local/share/forge/worktrees/3f2a9c1e/01938b00/DEMO.md",
+        "newText": "# Demo\n\nWritten by the Demo agent.\n"
+      },
+      "options": [
+        {
+          "optionId": "allow",
+          "name": "Allow",
+          "kind": "allowOnce"
+        },
+        {
+          "optionId": "reject",
+          "name": "Reject",
+          "kind": "rejectOnce"
+        }
+      ]
+    },
+    {
+      "id": "01938b01-6f70-7182-9394-0f1a2b3c4d56",
+      "agentId": "01938b00-3c4d-7e5f-a061-7c8d9e0f1a23",
+      "kind": "attention",
+      "blockedSince": 1765190504000.0,
+      "title": "Do you want to make this edit?",
+      "options": [],
+      "excerpt": "Edit src/main.rs?\n[truncated: 300000 more bytes]",
+      "truncated": true
+    }
+  ]
+}

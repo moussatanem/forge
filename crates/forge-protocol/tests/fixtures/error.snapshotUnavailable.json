@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 63,
+  "error": {
+    "code": -32022,
+    "message": "step 3 has no snapshot"
+  }
+}

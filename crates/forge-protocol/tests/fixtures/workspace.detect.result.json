@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 40,
+  "result": {
+    "path": "/home/user/project/src",
+    "isRepo": true,
+    "root": "/home/user/project",
+    "mainWorktree": "/home/user/project",
+    "branch": "main",
+    "project": "/home/user/project"
+  }
+}

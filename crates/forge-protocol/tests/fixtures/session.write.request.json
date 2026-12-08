@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": 8,
+  "method": "session.write",
+  "params": {
+    "id": "01938a6e-7c4a-7d2b-9f10-3b5e8c2d4a11",
+    "data": "echo hi\n"
+  }
+}

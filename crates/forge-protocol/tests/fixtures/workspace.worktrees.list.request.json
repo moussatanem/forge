@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": 44,
+  "method": "workspace.worktrees.list",
+  "params": {
+    "project": "/home/user/project",
+    "status": true
+  }
+}

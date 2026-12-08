@@ -79,6 +79,10 @@ impl FsWriteScope {
     ///
     /// The shared system temp dir (`/tmp`, `/var/folders/...`) is **not** writable: it would let
     /// an agent write next to other users' and other agents' files.
+    ///
+    /// macOS caveat: some programs ignore `TMPDIR` and ask the OS for the per-user temp dir
+    /// (`confstr(_CS_DARWIN_USER_TEMP_DIR)`, e.g. BSD `mktemp` called without a template). Their
+    /// temp writes go to `/var/folders/.../T` and are denied by the sandbox, by design.
     #[must_use]
     pub fn private_tmp(mut self, dir: impl Into<PathBuf>) -> Self {
         self.private_tmp = Some(dir.into());
@@ -421,6 +425,32 @@ mod tests {
             vec![work.canonicalize()?, tmp.canonicalize()?]
         );
         assert_eq!(r.private_tmp, Some(tmp.canonicalize()?));
+        Ok(())
+    }
+
+    /// Seatbelt matches resolved paths, so a scope given through a symlink (like macOS's
+    /// `/var` -> `/private/var` or `/tmp` -> `/private/tmp`) must reach the profile resolved.
+    #[cfg(unix)]
+    #[test]
+    fn scope_resolves_symlinked_paths() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let real = root.path().join("real");
+        std::fs::create_dir_all(real.join("work"))?;
+        std::fs::create_dir_all(real.join("tmp"))?;
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&real, &link)?;
+        let r = FsWriteScope::new()
+            .allow_write(link.join("work"))
+            .private_tmp(link.join("tmp"))
+            .resolve()?;
+        let real = real.canonicalize()?;
+        assert_eq!(r.writable_dirs, vec![real.join("work"), real.join("tmp")]);
+        assert_eq!(r.private_tmp, Some(real.join("tmp")));
+        let profile = r.seatbelt_profile();
+        for (_, p) in &profile.params {
+            assert!(p.starts_with(&real), "{p:?} not resolved");
+            assert!(!p.starts_with(&link));
+        }
         Ok(())
     }
 

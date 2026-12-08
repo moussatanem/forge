@@ -1,0 +1,37 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "kind": "recorderStepUpdated",
+    "runId": "01938d00-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+    "step": {
+      "seq": 7,
+      "at": 1765190507200.5,
+      "kind": "fileChange",
+      "turn": 1,
+      "title": "Edited 2 files",
+      "detail": {
+        "type": "fileChange",
+        "excerpt": "Updated README.md\nUpdated docs/usage.md"
+      },
+      "snapshot": {
+        "state": "taken",
+        "commit": "7a3b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b",
+        "tree": "8b4c0d2e4f6a8b0c2d4e6f8a0b2c4d6e8f0a2b4c",
+        "files": 2,
+        "insertions": 9,
+        "deletions": 5
+      },
+      "paths": [
+        "README.md",
+        "docs/usage.md"
+      ],
+      "attribution": "merged",
+      "coveredSeqs": [
+        7,
+        8
+      ],
+      "promptSeq": 2
+    }
+  }
+}

@@ -3,7 +3,7 @@ plan.md
 master-prompt.md
 
 # --- Claude Code personal overrides ---
-.claude/settings.local.json
+.claude/
 
 # --- Rust ---
 target/

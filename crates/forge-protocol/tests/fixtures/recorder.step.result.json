@@ -1,0 +1,32 @@
+{
+  "jsonrpc": "2.0",
+  "id": 62,
+  "result": {
+    "seq": 4,
+    "at": 1765190504200.5,
+    "endAt": 1765190504550.75,
+    "kind": "toolCall",
+    "turn": 1,
+    "title": "Write DEMO.md",
+    "detail": {
+      "type": "toolCall",
+      "toolCallId": "call-2",
+      "toolKind": "edit",
+      "status": "completed",
+      "reasoning": "The README describes the layout."
+    },
+    "snapshot": {
+      "state": "taken",
+      "commit": "3c9d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d",
+      "tree": "4d0e6f8a0b2c4d6e8f0a2b4c6d8e0f2a4b6c8d0e",
+      "files": 1,
+      "insertions": 3,
+      "deletions": 0
+    },
+    "paths": [
+      "DEMO.md"
+    ],
+    "attribution": "exact",
+    "promptSeq": 2
+  }
+}

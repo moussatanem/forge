@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 48,
+  "method": "session.create",
+  "params": {
+    "size": {
+      "cols": 120,
+      "rows": 32
+    },
+    "workspace": "/home/user/.local/share/forge/worktrees/3f2a9c1e/fix-login-01938c10"
+  }
+}

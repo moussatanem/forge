@@ -1,0 +1,19 @@
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "method": "session.create",
+  "params": {
+    "cwd": "/home/user/project",
+    "command": [
+      "/bin/zsh",
+      "-l"
+    ],
+    "env": {
+      "FORGE_DEMO": "1"
+    },
+    "size": {
+      "cols": 120,
+      "rows": 32
+    }
+  }
+}

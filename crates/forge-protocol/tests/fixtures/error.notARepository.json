@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 42,
+  "error": {
+    "code": -32017,
+    "message": "/home/user/Downloads is not inside a git repository"
+  }
+}

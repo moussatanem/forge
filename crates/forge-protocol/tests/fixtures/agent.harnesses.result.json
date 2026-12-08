@@ -1,0 +1,30 @@
+{
+  "jsonrpc": "2.0",
+  "id": 13,
+  "result": [
+    {
+      "id": "demo",
+      "name": "Demo agent",
+      "kind": "demo",
+      "available": true,
+      "version": "0.0.0"
+    },
+    {
+      "id": "claude-acp",
+      "name": "Claude Code (ACP)",
+      "kind": "acp",
+      "available": true,
+      "viaNpx": true,
+      "installHint": "npm install -g @agentclientprotocol/claude-agent-acp",
+      "alternative": "claude-cli"
+    },
+    {
+      "id": "aider",
+      "name": "Aider",
+      "kind": "pty",
+      "available": false,
+      "missingReason": "aider not found on PATH",
+      "installHint": "pipx install aider-chat"
+    }
+  ]
+}

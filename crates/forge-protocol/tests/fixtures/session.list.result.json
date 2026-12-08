@@ -1,0 +1,59 @@
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "result": [
+    {
+      "id": "01938a6e-7c4a-7d2b-9f10-3b5e8c2d4a11",
+      "title": "zsh",
+      "cwd": "/home/user/project",
+      "size": {
+        "cols": 120,
+        "rows": 32
+      },
+      "state": {
+        "kind": "running"
+      },
+      "pid": 4242,
+      "createdAtMs": 1765190400123.5
+    },
+    {
+      "id": "01938a6e-9e01-7aa0-8c55-0f2e6b7d9c22",
+      "title": "cargo",
+      "size": {
+        "cols": 80,
+        "rows": 24
+      },
+      "state": {
+        "kind": "exited",
+        "code": 0
+      },
+      "createdAtMs": 1765190300000.0,
+      "workspace": "/home/user/project"
+    },
+    {
+      "id": "01938a6f-0000-7000-8000-000000000003",
+      "title": "sleep",
+      "size": {
+        "cols": 80,
+        "rows": 24
+      },
+      "state": {
+        "kind": "exited",
+        "signal": "SIGHUP"
+      },
+      "createdAtMs": 1765190200000.0
+    },
+    {
+      "id": "01938a6f-0000-7000-8000-000000000004",
+      "title": "lost",
+      "size": {
+        "cols": 80,
+        "rows": 24
+      },
+      "state": {
+        "kind": "ended"
+      },
+      "createdAtMs": 1765190100000.0
+    }
+  ]
+}

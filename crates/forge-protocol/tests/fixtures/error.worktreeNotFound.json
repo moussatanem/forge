@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 47,
+  "error": {
+    "code": -32015,
+    "message": "no worktree /home/user/gone-wt"
+  }
+}

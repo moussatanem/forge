@@ -1,0 +1,20 @@
+[?2004h⏺ I looked at the build script and the failing test. The problem is that
+   the output directory is reused between runs, so stale objects are lin
+  ked into the binary. I looked at the build script and the failing test
+  . The problem is that the output directory is reused between runs, so 
+  stale objects are linked into the binary. I looked at the build script
+   and the failing test. The problem is that the output directory is reu
+  sed between runs, so stale objects are linked into the binary. I looke
+  d at the build script and the failing test. The problem is that the ou
+  tput directory is reused between runs, so stale objects are linked int
+  o the binary. I looked at the build script and the failing test. The p
+  roblem is that the output directory is reused between runs, so stale o
+  bjects are linked into the binary. I looked at the build script and th
+  e failing test. The problem is that the output directory is reused bet
+  ween runs, so stale objects are linked into the binary. 
+  Done. Do you want me to add a regression test too?
+
+[38;5;246m╭──────────────────────────────────────────────────────────╮[39m
+[38;5;246m│[39m > [7m [27m                                                     [38;5;246m│[39m
+[38;5;246m╰──────────────────────────────────────────────────────────╯[39m
+  [2m? for shortcuts[22m

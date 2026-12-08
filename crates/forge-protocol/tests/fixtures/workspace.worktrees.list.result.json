@@ -1,0 +1,37 @@
+{
+  "jsonrpc": "2.0",
+  "id": 44,
+  "result": [
+    {
+      "project": "/home/user/project",
+      "path": "/home/user/project",
+      "branch": "main",
+      "head": "4b825dc",
+      "isMain": true,
+      "managed": false,
+      "state": "ready",
+      "changedFiles": 0
+    },
+    {
+      "project": "/home/user/project",
+      "path": "/home/user/.local/share/forge/worktrees/3f2a9c1e/fix-login-01938c10",
+      "branch": "forge/fix-login-01938c10",
+      "head": "9f3e2a1",
+      "isMain": false,
+      "managed": true,
+      "baseRef": "origin/main",
+      "state": "ready",
+      "changedFiles": 3
+    },
+    {
+      "project": "/home/user/project",
+      "path": "/home/user/project-hotfix",
+      "head": "c0ffee1",
+      "isMain": false,
+      "managed": false,
+      "state": "ready",
+      "locked": true,
+      "prunable": true
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 42,
+  "method": "workspace.projects.add",
+  "params": {
+    "path": "/home/user/project/src"
+  }
+}

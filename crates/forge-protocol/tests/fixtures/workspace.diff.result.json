@@ -1,0 +1,106 @@
+{
+  "jsonrpc": "2.0",
+  "id": 47,
+  "result": {
+    "worktree": "/home/user/.local/share/forge/worktrees/3f2a9c1e/fix-login-01938c10",
+    "base": "origin/main",
+    "mergeBase": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "files": [
+      {
+        "path": "src/login.rs",
+        "status": "modified",
+        "binary": false,
+        "additions": 2,
+        "deletions": 1,
+        "hunks": [
+          {
+            "oldStart": 10,
+            "oldLines": 4,
+            "newStart": 10,
+            "newLines": 5,
+            "header": "@@ -10,4 +10,5 @@ fn login(user: &str) {",
+            "lines": [
+              {
+                "kind": "context",
+                "text": "    let ok = check(user);",
+                "oldNo": 10,
+                "newNo": 10
+              },
+              {
+                "kind": "del",
+                "text": "    if ok {",
+                "oldNo": 11
+              },
+              {
+                "kind": "add",
+                "text": "    if ok && !locked(user) {",
+                "newNo": 11
+              },
+              {
+                "kind": "add",
+                "text": "        audit(user);",
+                "newNo": 12
+              },
+              {
+                "kind": "context",
+                "text": "        session(user)",
+                "oldNo": 12,
+                "newNo": 13
+              },
+              {
+                "kind": "context",
+                "text": "    }",
+                "oldNo": 13,
+                "newNo": 14
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "assets/logo.png",
+        "status": "added",
+        "binary": true,
+        "additions": 0,
+        "deletions": 0
+      },
+      {
+        "path": "NOTES.md",
+        "status": "untracked",
+        "binary": false,
+        "additions": 1,
+        "deletions": 0,
+        "hunks": [
+          {
+            "oldStart": 0,
+            "oldLines": 0,
+            "newStart": 1,
+            "newLines": 1,
+            "header": "@@ -0,0 +1 @@",
+            "lines": [
+              {
+                "kind": "add",
+                "text": "todo: rate limit",
+                "newNo": 1
+              },
+              {
+                "kind": "noNewline",
+                "text": "\\ No newline at end of file"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "docs/new name.md",
+        "oldPath": "docs/old name.md",
+        "status": "renamed",
+        "binary": false,
+        "additions": 120,
+        "deletions": 3,
+        "truncated": true
+      }
+    ],
+    "truncated": true
+  }
+}

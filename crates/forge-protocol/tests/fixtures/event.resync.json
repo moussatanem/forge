@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "kind": "resync",
+    "topics": [
+      "agents",
+      "inbox"
+    ]
+  }
+}

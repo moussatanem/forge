@@ -1,0 +1,21 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "kind": "sessionCreated",
+    "info": {
+      "id": "01938a6e-7c4a-7d2b-9f10-3b5e8c2d4a11",
+      "title": "zsh",
+      "cwd": "/home/user/project",
+      "size": {
+        "cols": 120,
+        "rows": 32
+      },
+      "state": {
+        "kind": "running"
+      },
+      "pid": 4242,
+      "createdAtMs": 1765190400123.5
+    }
+  }
+}

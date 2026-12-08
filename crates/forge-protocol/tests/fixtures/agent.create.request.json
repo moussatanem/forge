@@ -1,0 +1,16 @@
+{
+  "jsonrpc": "2.0",
+  "id": 14,
+  "method": "agent.create",
+  "params": {
+    "harnessId": "demo",
+    "name": "Demo agent",
+    "location": {
+      "kind": "worktree",
+      "repo": "/home/user/project",
+      "branch": "forge/demo-01938b00"
+    },
+    "prompt": "Write DEMO.md",
+    "allowNpx": false
+  }
+}
