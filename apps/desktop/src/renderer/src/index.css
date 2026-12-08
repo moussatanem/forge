@@ -1,12 +1,52 @@
 @import 'tailwindcss';
 
 @theme {
-  --font-sans: ui-sans-serif, system-ui, sans-serif;
-  --font-mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, monospace;
+  --font-sans: ui-sans-serif, system-ui, 'Inter', 'Segoe UI', sans-serif;
+  --font-mono:
+    'JetBrains Mono', 'Fira Code', ui-monospace, 'SFMono-Regular', Menlo, 'DejaVu Sans Mono',
+    monospace;
+
+  /* Surfaces: terminal is the brightest dark; chrome sits slightly below it. */
+  --color-term: #0d0f12;
+  --color-chrome: #090b0d;
+  --color-panel: #14171b;
+  --color-line: #1d2127;
+
+  /* Text */
+  --color-fg: #d4d7dc;
+  --color-muted: #8a9099;
+  --color-faint: #5a616b;
+
+  /* Signals */
+  --color-accent: #6fa8dc;
+  --color-ok: #7fb069;
+  --color-warn: #d8b26e;
+  --color-danger: #e06c75;
 }
 
 html,
 body,
 #root {
   height: 100%;
+  overflow: hidden;
+}
+
+body {
+  margin: 0;
+  background: var(--color-chrome);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer components {
+  .kbd {
+    @apply rounded border border-white/10 bg-white/[0.04] px-1.5 py-px font-mono text-[10px] text-muted;
+  }
+}
+
+/* xterm: let the pane background show through and keep the scrollbar quiet. */
+.xterm .xterm-viewport {
+  background-color: transparent !important;
+  scrollbar-width: thin;
+  scrollbar-color: #2a2f36 transparent;
 }
