@@ -11,6 +11,9 @@ use forge_protocol::event::Event;
 use tokio::net::UnixListener;
 use tokio::sync::broadcast;
 
+use crate::agent_mgr::{AgentManager, AgentOptions, builtin_registry};
+use crate::agent_pty::SessionPtyHost;
+use crate::inbox::{Inbox, MemoryRules};
 use crate::paths::{Paths, ensure_private_dir, prepare_dir};
 use crate::session_mgr::SessionManager;
 use crate::ui_state::UiStateStore;
@@ -22,6 +25,7 @@ const EVENT_CAPACITY: usize = 1024;
 pub(crate) struct Daemon {
     pub(crate) token: String,
     pub(crate) sessions: Arc<SessionManager>,
+    pub(crate) agents: Arc<AgentManager>,
     pub(crate) ui_state: UiStateStore,
     pub(crate) events: broadcast::Sender<Event>,
 }
@@ -31,6 +35,7 @@ impl std::fmt::Debug for Daemon {
         f.debug_struct("Daemon")
             .field("token", &"<redacted>")
             .field("sessions", &self.sessions)
+            .field("agents", &self.agents)
             .field("ui_state", &self.ui_state)
             .finish_non_exhaustive()
     }
@@ -57,6 +62,27 @@ pub(crate) enum StartError {
 fn io_err(what: &'static str, path: &Path) -> impl FnOnce(std::io::Error) -> StartError {
     let path = path.display().to_string();
     move |source| StartError::Io { what, path, source }
+}
+
+/// The agent manager with the built-in harnesses, in-memory approval rules,
+/// agent terminals as owned sessions and worktrees under
+/// `<data>/worktrees`.
+pub(crate) fn new_agent_manager(
+    events: &broadcast::Sender<Event>,
+    sessions: &Arc<SessionManager>,
+    data_dir: &Path,
+) -> Arc<AgentManager> {
+    let inbox = Arc::new(Inbox::new(Arc::new(MemoryRules::default()), events.clone()));
+    AgentManager::new(
+        events.clone(),
+        inbox,
+        Arc::new(builtin_registry(data_dir.join("npx"))),
+        Arc::new(SessionPtyHost::new(sessions.clone())),
+        AgentOptions {
+            worktrees_dir: Some(data_dir.join("worktrees")),
+            sessions: Some(sessions.clone()),
+        },
+    )
 }
 
 /// A bound, locked daemon ready to accept connections.
@@ -127,9 +153,11 @@ impl Server {
             .map_err(io_err("chmod", &paths.socket))?;
 
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
+        let sessions = SessionManager::new(events.clone());
         let daemon = Arc::new(Daemon {
             token,
-            sessions: SessionManager::new(events.clone()),
+            agents: new_agent_manager(&events, &sessions, &paths.data_dir),
+            sessions,
             ui_state: UiStateStore::load(paths.ui_state.clone()).await,
             events,
         });
@@ -161,6 +189,7 @@ impl Server {
             }
         }
         tracing::info!("shutting down");
+        self.daemon.agents.shutdown().await;
         self.daemon.sessions.shutdown();
         let _ = std::fs::remove_file(&self.paths.socket);
         let _ = std::fs::remove_file(&self.paths.token);
@@ -187,9 +216,11 @@ mod tests {
             .build()
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
+        let sessions = SessionManager::new(events.clone());
         let daemon = Daemon {
             token: "deadbeefsecret".into(),
-            sessions: SessionManager::new(events.clone()),
+            agents: new_agent_manager(&events, &sessions, dir.path()),
+            sessions,
             ui_state: rt.block_on(UiStateStore::load(dir.path().join("ui.json"))),
             events,
         };

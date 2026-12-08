@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use forge_protocol::PROTOCOL_VERSION;
+use forge_protocol::agent::AgentInfo;
 use forge_protocol::event::{EVENT_METHOD, Event, Topic};
-use forge_protocol::frame::{Frame, FrameDecoder};
+use forge_protocol::frame::{Frame, FrameDecoder, MAX_FRAME_LEN};
 use forge_protocol::methods::{self, Method};
 use forge_protocol::rpc::{
     ClientMessage, ErrorCode, RequestId, RpcError, RpcNotification, RpcRequest, RpcResponse,
@@ -19,7 +20,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{Semaphore, broadcast, mpsc};
 
 use crate::server::Daemon;
 use crate::session_mgr::Detached;
@@ -35,6 +36,9 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// that reads (even slowly) gets room well within this; one that has stopped
 /// reading gets an error instead of stalling its request loop for good.
 const ATTACH_QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Most long requests ([`is_long`]) one connection may have in progress at
+/// once; more are refused with `LimitExceeded`.
+const MAX_LONG_REQUESTS: usize = 16;
 
 /// Capabilities advertised in `system.hello`.
 const CAPABILITIES: &[&str] = &[
@@ -42,7 +46,66 @@ const CAPABILITIES: &[&str] = &[
     "session.replay",
     "ui.state",
     "events.sessions",
+    "agents",
+    "inbox",
+    "events.agents",
+    "events.inbox",
 ];
+
+/// Requests that may take long (harness detection, worktree creation,
+/// waiting for an agent to exit, git): each runs on its own task so the
+/// connection keeps serving PTY input, other requests and events meanwhile.
+/// Their replies are queued when they finish, so they can overtake replies
+/// to later requests. Everything else is handled in request order on the
+/// connection task.
+fn is_long(method: &str) -> bool {
+    use methods::*;
+    matches!(
+        method,
+        AgentHarnesses::NAME | AgentCreate::NAME | AgentRemove::NAME
+    )
+}
+
+/// Outcome of a long request, turned into its reply on the connection task.
+enum LongReply {
+    /// Reply with this result.
+    Done(Result<Value, RpcError>),
+    /// `agent.create` succeeded: the reply is the agent's description as of
+    /// when the reply is queued (see [`write_loop`] on ordering).
+    Created(AgentInfo),
+}
+
+/// Runs one long request ([`is_long`]).
+async fn long_request(daemon: &Daemon, method: &str, params: Option<Value>) -> LongReply {
+    use methods::*;
+    let agents = &daemon.agents;
+    let result = match method {
+        AgentHarnesses::NAME => match AgentHarnesses::parse_params(params) {
+            Ok(p) => to_value(agents.harnesses(p.refresh.unwrap_or(false)).await),
+            Err(e) => Err(e),
+        },
+        AgentCreate::NAME => match AgentCreate::parse_params(params) {
+            Ok(p) => match agents.create(p).await {
+                Ok(info) => return LongReply::Created(info),
+                Err(e) => Err(e),
+            },
+            Err(e) => Err(e),
+        },
+        AgentRemove::NAME => match AgentRemove::parse_params(params) {
+            Ok(p) => agents
+                .remove(
+                    &p.id,
+                    p.remove_worktree.unwrap_or(false),
+                    p.force.unwrap_or(false),
+                )
+                .await
+                .map(|()| Value::Null),
+            Err(e) => Err(e),
+        },
+        other => Err(internal(format!("{other} is not a long request"))),
+    };
+    LongReply::Done(result)
+}
 
 /// What to do after handling a request.
 enum Next {
@@ -61,6 +124,10 @@ struct Conn {
     topics: BTreeSet<Topic>,
     channels: HashMap<u32, SessionId>,
     next_channel: u32,
+    /// Finished long requests, replied to by the connection task.
+    long_done: mpsc::UnboundedSender<(RequestId, LongReply)>,
+    /// Bounds the long requests in progress.
+    long_slots: Arc<Semaphore>,
 }
 
 /// Serve one connection until it closes.
@@ -70,6 +137,7 @@ pub(crate) async fn serve(stream: UnixStream, daemon: Arc<Daemon>, id: u64) {
     let writer = tokio::spawn(write_loop(wr, out_rx, id));
     let mut events = daemon.events.subscribe();
     let (notices_tx, mut notices_rx) = mpsc::unbounded_channel::<Detached>();
+    let (long_tx, mut long_rx) = mpsc::unbounded_channel::<(RequestId, LongReply)>();
     let mut conn = Conn {
         id,
         daemon,
@@ -79,6 +147,8 @@ pub(crate) async fn serve(stream: UnixStream, daemon: Arc<Daemon>, id: u64) {
         topics: BTreeSet::new(),
         channels: HashMap::new(),
         next_channel: 1,
+        long_done: long_tx,
+        long_slots: Arc::new(Semaphore::new(MAX_LONG_REQUESTS)),
     };
     tracing::debug!(conn = id, "connected");
 
@@ -93,6 +163,7 @@ pub(crate) async fn serve(stream: UnixStream, daemon: Arc<Daemon>, id: u64) {
                 break;
             }
             Some(notice) = notices_rx.recv() => conn.on_detached(notice).await,
+            Some((id, reply)) = long_rx.recv() => conn.on_long_reply(id, reply).await,
             read = rd.read(&mut buf) => {
                 let n = match read {
                     Ok(0) => break,
@@ -121,7 +192,8 @@ pub(crate) async fn serve(stream: UnixStream, daemon: Arc<Daemon>, id: u64) {
             ev = events.recv() => match ev {
                 Ok(event) => conn.on_event(event).await,
                 Err(broadcast::error::RecvError::Lagged(n)) => {
-                    tracing::warn!(conn = id, missed = n, "event subscriber lagged");
+                    tracing::warn!(conn = id, missed = n, "event subscriber lagged; asking for a resync");
+                    conn.resync(conn.topics.iter().copied().collect()).await;
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
@@ -137,6 +209,37 @@ pub(crate) async fn serve(stream: UnixStream, daemon: Arc<Daemon>, id: u64) {
     tracing::debug!(conn = id, "disconnected");
 }
 
+/// Writes queued frames to the socket in queue order.
+///
+/// Ordering guarantees on one connection (what clients may rely on):
+/// - Responses, event notifications and PTY output share this single FIFO
+///   queue, so frames arrive in the order the connection task queued them.
+/// - The connection task handles requests one at a time, in order, and
+///   delivers events between them (the `select!` in [`serve`]). While such
+///   a request is handled, newly published events wait in the connection's
+///   event subscription and are sent after its response.
+/// - Long requests (`agent.harnesses`, `agent.create`, `agent.remove`; see
+///   [`is_long`]) run on their own tasks, so other requests, PTY input and
+///   events are served meanwhile, and their replies may arrive after the
+///   replies to later requests. JSON-RPC clients match replies by id.
+/// - The daemon changes state before it publishes the matching event (the
+///   agent manager does both under the agent's lock). Every snapshot in a
+///   reply is taken on the connection task right before the reply is
+///   queued (for `agent.create`, the returned `AgentInfo` is re-read then).
+///   Hence a reply's snapshot (`agent.get`, `agent.list`, `session.list`,
+///   `inbox.list`, the `AgentInfo` of `agent.create`, ...) is never older
+///   than any event already delivered on this connection. It may be newer:
+///   events that follow a reply can describe changes the reply already
+///   includes (e.g. `agentCreated` after the `agent.create` reply, or
+///   `agentUpdate`s whose `seq` is already in an `agent.get` result).
+///   Clients dedupe by id / seq. If the agent was removed before its
+///   `agent.create` reply was queued, the reply carries its last known
+///   description and `agentRemoved` has already been delivered.
+/// - A reply that does not fit in a frame becomes a `LimitExceeded` error
+///   reply for the same id. An event that does not fit, and events lost
+///   because the connection fell behind the daemon's event stream, are
+///   replaced by a `resync` event listing the affected topics; the client
+///   then reloads them with the list methods.
 async fn write_loop(mut wr: OwnedWriteHalf, mut rx: mpsc::Receiver<Frame>, id: u64) {
     let mut buf = Vec::with_capacity(READ_BUF);
     while let Some(frame) = rx.recv().await {
@@ -144,6 +247,9 @@ async fn write_loop(mut wr: OwnedWriteHalf, mut rx: mpsc::Receiver<Frame>, id: u
         let mut next = Some(frame);
         // Coalesce whatever is already queued into one write.
         while let Some(f) = next {
+            // Replies and events are size-checked when queued
+            // (`Conn::respond`, `Conn::send_event`) and PTY chunks are
+            // bounded, so this only guards against bugs.
             if let Err(e) = f.encode_into(&mut buf) {
                 tracing::error!(conn = id, error = %e, "dropping unencodable frame");
             }
@@ -169,6 +275,28 @@ fn to_value<T: Serialize>(v: T) -> Result<Value, RpcError> {
     serde_json::to_value(v).map_err(internal)
 }
 
+/// The frame for a reply; a reply that cannot be encoded or does not
+/// fit in a frame becomes a `LimitExceeded` error for the same id.
+fn reply_frame(conn: u64, msg: &RpcResponse) -> Option<Frame> {
+    let problem = match Frame::rpc(msg) {
+        Ok(f) if f.payload_len() <= MAX_FRAME_LEN => return Some(f),
+        Ok(f) => format!(
+            "the reply ({} bytes) exceeds the {MAX_FRAME_LEN} byte frame limit",
+            f.payload_len()
+        ),
+        Err(e) => format!("cannot encode the reply: {e}"),
+    };
+    tracing::error!(conn = conn, "{problem}");
+    let id = match msg {
+        RpcResponse::Success(s) => Some(s.id.clone()),
+        RpcResponse::Failure(f) => f.id.clone(),
+    };
+    let err = RpcError::new(ErrorCode::LimitExceeded, problem);
+    Frame::rpc(&RpcResponse::failure(id, err))
+        .inspect_err(|e| tracing::error!(conn = conn, error = %e, "cannot encode error reply"))
+        .ok()
+}
+
 /// Constant-time comparison (length is not secret).
 fn token_eq(a: &str, b: &str) -> bool {
     a.len() == b.len()
@@ -190,25 +318,93 @@ impl Conn {
             (id, Err(e)) => RpcResponse::failure(id, e),
             (None, Ok(_)) => return,
         };
-        match Frame::rpc(&msg) {
-            Ok(f) => self.send(f).await,
-            Err(e) => tracing::error!(conn = self.id, error = %e, "cannot encode response"),
+        if let Some(f) = reply_frame(self.id, &msg) {
+            self.send(f).await;
         }
     }
 
     async fn on_event(&self, event: Event) {
-        if !self.authed || !event.topic().is_some_and(|t| self.topics.contains(&t)) {
+        let Some(topic) = event.topic() else {
+            // Per-connection notices are never published.
+            return;
+        };
+        if !self.authed || !self.topics.contains(&topic) {
             return;
         }
         self.send_event(&event).await;
     }
 
+    /// Sends an event; one that cannot be encoded or does not fit in a frame
+    /// is replaced by a `resync` for its topic.
     async fn send_event(&self, event: &Event) {
-        let note = to_value(event).map(|params| RpcNotification::new(EVENT_METHOD, params));
-        match note.ok().and_then(|n| Frame::rpc(&n).ok()) {
-            Some(f) => self.send(f).await,
-            None => tracing::error!(conn = self.id, "cannot encode event"),
+        let frame = to_value(event)
+            .map(|params| RpcNotification::new(EVENT_METHOD, params))
+            .and_then(|n| Frame::rpc(&n).map_err(internal));
+        match frame {
+            Ok(f) if f.payload_len() <= MAX_FRAME_LEN => self.send(f).await,
+            other => {
+                let why = match other {
+                    Ok(f) => format!("{} bytes", f.payload_len()),
+                    Err(e) => e.message,
+                };
+                tracing::error!(
+                    conn = self.id,
+                    why,
+                    "cannot send event; asking for a resync"
+                );
+                if let Some(topic) = event.topic() {
+                    // Boxed: `resync` calls back into `send_event`.
+                    Box::pin(self.resync(vec![topic])).await;
+                }
+            }
         }
+    }
+
+    /// Tells the client to reload `topics` (only those it subscribed to):
+    /// it missed events on them.
+    async fn resync(&self, mut topics: Vec<Topic>) {
+        topics.retain(|t| self.topics.contains(t));
+        topics.sort();
+        topics.dedup();
+        if !self.authed || topics.is_empty() {
+            return;
+        }
+        self.send_event(&Event::Resync { topics }).await;
+    }
+
+    /// A long request finished: reply on the connection task, so snapshots
+    /// in the reply are taken now (see [`write_loop`]).
+    async fn on_long_reply(&self, id: RequestId, reply: LongReply) {
+        let result = match reply {
+            LongReply::Done(r) => r,
+            LongReply::Created(info) => to_value(self.daemon.agents.info(&info.id).unwrap_or(info)),
+        };
+        self.respond(Some(id), result).await;
+    }
+
+    /// Starts a long request on its own task ([`is_long`]).
+    async fn spawn_long(&self, id: RequestId, method: String, params: Option<Value>) {
+        let Ok(slot) = self.long_slots.clone().try_acquire_owned() else {
+            let e = RpcError::new(
+                ErrorCode::LimitExceeded,
+                format!(
+                    "at most {MAX_LONG_REQUESTS} agent.create / agent.remove / agent.harnesses \
+                     requests in progress per connection; retry"
+                ),
+            );
+            self.respond(Some(id), Err(e)).await;
+            return;
+        };
+        let daemon = self.daemon.clone();
+        let done = self.long_done.clone();
+        // Not cancelled when the client goes away: a half-made agent or
+        // worktree would be worse than finishing the job.
+        tokio::spawn(async move {
+            let reply = long_request(&daemon, &method, params).await;
+            // Err: the connection is gone; the reply has no reader.
+            let _ = done.send((id, reply));
+            drop(slot);
+        });
     }
 
     /// The daemon detached one of our channels: forget it and tell the client.
@@ -283,6 +479,10 @@ impl Conn {
             if let Err(e) = self.attach(id.clone(), req.params).await {
                 self.respond(Some(id), Err(e)).await;
             }
+            return Next::Continue;
+        }
+        if is_long(&req.method) {
+            self.spawn_long(id, req.method, req.params).await;
             return Next::Continue;
         }
         let result = self.dispatch(&req.method, req.params).await;
@@ -370,6 +570,7 @@ impl Conn {
     async fn dispatch(&mut self, method: &str, params: Option<Value>) -> Result<Value, RpcError> {
         use methods::*;
         let sessions = &self.daemon.sessions;
+        let agents = &self.daemon.agents;
         match method {
             SystemPing::NAME => {
                 SystemPing::parse_params(params)?;
@@ -439,6 +640,37 @@ impl Conn {
                     Err(e @ UiStateError::Io(_)) => Err(internal(e)),
                 }
             }
+            AgentList::NAME => {
+                AgentList::parse_params(params)?;
+                to_value(agents.list())
+            }
+            AgentGet::NAME => {
+                let p = AgentGet::parse_params(params)?;
+                to_value(agents.get(&p.id, p.since_seq, p.limit)?)
+            }
+            AgentPrompt::NAME => {
+                let p = AgentPrompt::parse_params(params)?;
+                agents.prompt(&p.id, p.text).map(|()| Value::Null)
+            }
+            AgentCancel::NAME => {
+                let p = AgentCancel::parse_params(params)?;
+                agents.cancel(&p.id).map(|()| Value::Null)
+            }
+            AgentStop::NAME => {
+                let p = AgentStop::parse_params(params)?;
+                agents
+                    .stop(&p.id, p.force.unwrap_or(false))
+                    .await
+                    .map(|()| Value::Null)
+            }
+            InboxList::NAME => {
+                InboxList::parse_params(params)?;
+                to_value(agents.inbox().list())
+            }
+            InboxRespond::NAME => {
+                let p = InboxRespond::parse_params(params)?;
+                agents.respond(&p.item_id, p.decision).map(|()| Value::Null)
+            }
             other => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {other}"),
@@ -449,7 +681,15 @@ impl Conn {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use forge_protocol::agent::{AgentId, AgentUpdate};
+    use tokio::io::AsyncWriteExt;
+
     use super::*;
+    use crate::server::new_agent_manager;
+    use crate::session_mgr::SessionManager;
+    use crate::ui_state::UiStateStore;
 
     #[test]
     fn token_comparison() {
@@ -457,5 +697,160 @@ mod tests {
         assert!(!token_eq("abc", "abd"));
         assert!(!token_eq("abc", "abcd"));
         assert!(!token_eq("", "a"));
+    }
+
+    fn rpc_json(f: &Frame) -> Value {
+        let Frame::Rpc(text) = f else {
+            panic!("not an rpc frame")
+        };
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn oversize_reply_becomes_limit_exceeded() {
+        let id: RequestId = serde_json::from_value(json!(7)).unwrap();
+        let ok = reply_frame(1, &RpcResponse::success(id.clone(), json!("small"))).unwrap();
+        assert_eq!(rpc_json(&ok)["result"], "small");
+
+        let big = Value::String("x".repeat(MAX_FRAME_LEN));
+        let f = reply_frame(1, &RpcResponse::success(id, big)).unwrap();
+        assert!(f.payload_len() < 1024);
+        let v = rpc_json(&f);
+        assert_eq!(v["id"], 7);
+        assert_eq!(v["error"]["code"], ErrorCode::LimitExceeded.code());
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("frame limit")
+        );
+    }
+
+    /// A daemon whose event stream holds only `capacity` events, so a
+    /// connection that does not keep up lags quickly.
+    async fn daemon(dir: &std::path::Path, capacity: usize) -> Arc<Daemon> {
+        let (events, _) = broadcast::channel(capacity);
+        let sessions = SessionManager::new(events.clone());
+        Arc::new(Daemon {
+            token: "secret".into(),
+            agents: new_agent_manager(&events, &sessions, dir),
+            sessions,
+            ui_state: UiStateStore::load(dir.join("ui.json")).await,
+            events,
+        })
+    }
+
+    struct Client {
+        stream: UnixStream,
+        decoder: FrameDecoder,
+    }
+
+    impl Client {
+        async fn send(&mut self, id: i64, method: &str, params: Value) {
+            let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+            let bytes = Frame::Rpc(msg.to_string()).encode().unwrap();
+            self.stream.write_all(&bytes).await.unwrap();
+        }
+
+        async fn next(&mut self) -> Value {
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                if let Some(f) = self.decoder.decode().unwrap() {
+                    return rpc_json(&f);
+                }
+                let n = self.stream.read(&mut buf).await.unwrap();
+                assert!(n > 0, "connection closed");
+                self.decoder.extend(&buf[..n]);
+            }
+        }
+
+        /// Reads until a `resync` event and returns its topics; counts the
+        /// other events seen.
+        async fn until_resync(&mut self) -> (Value, usize) {
+            let mut others = 0;
+            loop {
+                let v = tokio::time::timeout(Duration::from_secs(20), self.next())
+                    .await
+                    .expect("no resync");
+                if v["params"]["kind"] == "resync" {
+                    return (v["params"]["topics"].clone(), others);
+                }
+                others += 1;
+            }
+        }
+    }
+
+    async fn connect(d: &Arc<Daemon>) -> Client {
+        let (a, b) = UnixStream::pair().unwrap();
+        tokio::spawn(serve(a, d.clone(), 1));
+        let mut c = Client {
+            stream: b,
+            decoder: FrameDecoder::new(),
+        };
+        c.send(
+            1,
+            "system.hello",
+            json!({"protocolVersion": PROTOCOL_VERSION, "token": "secret",
+                "client": {"name": "t", "version": "0"}}),
+        )
+        .await;
+        assert!(c.next().await.get("result").is_some());
+        c.send(2, "subscribe", json!({"topics": ["agents"]})).await;
+        assert_eq!(c.next().await["result"]["topics"], json!(["agents"]));
+        c
+    }
+
+    fn update(text: String) -> Event {
+        Event::AgentUpdate {
+            id: AgentId("a".into()),
+            seq: 1,
+            at: 0.0,
+            update: AgentUpdate::AgentMessageChunk { text },
+            truncated: None,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn oversize_event_becomes_resync() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = daemon(dir.path(), 1024).await;
+        let mut c = connect(&d).await;
+        // Not subscribed: nothing at all.
+        d.events
+            .send(Event::SessionClosed {
+                id: forge_protocol::session::SessionId("s".into()),
+            })
+            .unwrap();
+        d.events.send(update("x".repeat(MAX_FRAME_LEN))).unwrap();
+        d.events.send(update("small".into())).unwrap();
+        let (topics, others) = c.until_resync().await;
+        assert_eq!(topics, json!(["agents"]));
+        assert_eq!(others, 0);
+        assert_eq!(c.next().await["params"]["update"]["text"], "small");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn lagging_connection_gets_resync() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = daemon(dir.path(), 64).await;
+        let mut c = connect(&d).await;
+        // Far more than the socket buffer, the outbound queue and the event
+        // stream hold together, while the client does not read.
+        let text = "y".repeat(1024);
+        for _ in 0..20_000 {
+            let _ = d.events.send(update(text.clone()));
+        }
+        let (topics, others) = c.until_resync().await;
+        assert_eq!(topics, json!(["agents"]));
+        assert!(others < 20_000);
+        // The connection still works afterwards.
+        c.send(3, "system.ping", json!({})).await;
+        loop {
+            let v = c.next().await;
+            if v["id"] == 3 {
+                assert!(v.get("result").is_some(), "{v}");
+                break;
+            }
+        }
     }
 }

@@ -493,6 +493,8 @@ name = "forged"
 version = "0.0.0"
 dependencies = [
  "directories",
+ "forge-agents",
+ "forge-git",
  "forge-protocol",
  "forge-pty",
  "getrandom",

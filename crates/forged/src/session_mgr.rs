@@ -18,6 +18,12 @@
 //! session close) drops its [`Subscriber`], which stops the forwarder at once:
 //! output still queued for that channel is discarded instead of being pushed
 //! into the shared connection queue ahead of the client's other traffic.
+//!
+//! Sessions spawned for an agent ([`SessionManager::spawn_owned`]) carry the
+//! agent id as `owner` and have one more, **lossy** output tap: a broadcast
+//! channel the pump sends to without ever waiting (a lagging tap reader
+//! skips chunks), so agent status heuristics can never slow the PTY or the
+//! attached clients down. The tap closes when the PTY output ends.
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
@@ -26,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use forge_protocol::agent::AgentId;
 use forge_protocol::event::{DetachReason, Event};
 use forge_protocol::frame::{Frame, MAX_PTY_CHUNK};
 use forge_protocol::rpc::{ErrorCode, RpcError};
@@ -47,6 +54,39 @@ const SUBSCRIBER_QUEUE: usize = 1024;
 const SUBSCRIBER_STALL_GRACE: Duration = Duration::from_secs(3);
 /// Input writes buffered per session while the child is not reading.
 const INPUT_QUEUE: usize = 256;
+/// Output chunks kept for lagging readers of an agent session's tap (at most
+/// [`READ_CHUNK`] bytes each). Older chunks are dropped for slow readers.
+const TAP_CAPACITY: usize = 128;
+
+/// How long an owned session's exit report waits for the PTY output to end
+/// (a background process can keep the terminal open after the child exits);
+/// the tap is closed when it runs out.
+const TAP_DRAIN_GRACE: Duration = Duration::from_secs(2);
+
+/// Lossy output tap of an agent-owned session.
+pub(crate) type OutputTap = broadcast::Receiver<Arc<[u8]>>;
+
+/// How an owned session's process ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionExit {
+    /// Exit code, when it exited normally.
+    pub(crate) code: Option<i32>,
+    /// Signal name (e.g. `SIGHUP`), when it was killed.
+    pub(crate) signal: Option<String>,
+}
+
+/// Tap and exit report of an owned session, as `start` returns them.
+type OwnedParts = (OutputTap, oneshot::Receiver<SessionExit>);
+
+/// An agent-owned session as handed to the PTY host.
+#[derive(Debug)]
+pub(crate) struct OwnedSession {
+    pub(crate) info: SessionInfo,
+    pub(crate) tap: OutputTap,
+    /// Fires once with the exit status when the process is reaped; dropped
+    /// without a value when the status is unknown.
+    pub(crate) exit: oneshot::Receiver<SessionExit>,
+}
 
 // A fresh channel queue must hold the whole replay.
 const _: () = assert!(REPLAY_BYTES.div_ceil(MAX_PTY_CHUNK) < SUBSCRIBER_QUEUE);
@@ -104,6 +144,7 @@ struct Shared {
 
 struct Session {
     id: SessionId,
+    owner: Option<AgentId>,
     title: String,
     cwd: Option<String>,
     created_at_ms: f64,
@@ -111,6 +152,13 @@ struct Session {
     control: Mutex<PtyControl>,
     killer: Mutex<PtyKiller>,
     input: mpsc::Sender<Vec<u8>>,
+    /// Owned sessions: told the exit status once.
+    exit_notify: Mutex<Option<oneshot::Sender<SessionExit>>>,
+    /// Owned sessions: the lossy tap. Dropped (closing it for readers) when
+    /// the output ends, and at the latest right before the exit report.
+    tap: Mutex<Option<broadcast::Sender<Arc<[u8]>>>>,
+    /// `true` once the PTY output has ended (the pump is done).
+    output_closed: tokio::sync::watch::Sender<bool>,
 }
 
 impl std::fmt::Debug for Session {
@@ -126,13 +174,13 @@ impl Session {
         let s = lock(&self.shared);
         SessionInfo {
             id: self.id.clone(),
-            owner: None,
             title: self.title.clone(),
             cwd: self.cwd.clone(),
             size: s.size,
             state: s.state.clone(),
             pid: s.pid,
             created_at_ms: self.created_at_ms,
+            owner: self.owner.clone(),
         }
     }
 }
@@ -141,7 +189,7 @@ fn not_found(id: &SessionId) -> RpcError {
     RpcError::new(ErrorCode::SessionNotFound, format!("no session {id}"))
 }
 
-fn now_ms() -> f64 {
+pub(crate) fn now_ms() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs_f64() * 1000.0)
@@ -183,6 +231,63 @@ impl SessionManager {
         self: &Arc<Self>,
         p: SessionCreateParams,
     ) -> Result<SessionInfo, RpcError> {
+        let spec = self.user_spec(&p)?;
+        let pty = tokio::task::spawn_blocking(move || spawn_pty(spec))
+            .await
+            .map_err(|e| RpcError::new(ErrorCode::InternalError, e.to_string()))??;
+        let (info, _) = self.start(pty, p.size, None)?;
+        Ok(info)
+    }
+
+    /// Spawn a session owned by `owner` (an agent's live terminal) and return
+    /// it with its lossy output tap. Synchronous because `PtyHost::spawn` is:
+    /// the fork/exec runs under `block_in_place` on the daemon's multi-thread
+    /// runtime, inline elsewhere (tests). Must run inside a Tokio runtime.
+    pub(crate) fn spawn_owned(
+        self: &Arc<Self>,
+        mut spec: SpawnSpec,
+        owner: AgentId,
+    ) -> Result<OwnedSession, RpcError> {
+        let size = TermSize {
+            cols: spec.size.cols,
+            rows: spec.size.rows,
+        };
+        if !size.is_valid() {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "size must be non-zero",
+            ));
+        }
+        match &spec.cwd {
+            Some(dir) if dir.is_absolute() && dir.is_dir() => {}
+            _ => {
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "an agent session needs an absolute, existing cwd",
+                ));
+            }
+        }
+        add_term_defaults(&mut spec);
+        let pty = match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
+            Ok(tokio::runtime::RuntimeFlavor::MultiThread) => {
+                tokio::task::block_in_place(move || spawn_pty(spec))
+            }
+            Ok(_) => spawn_pty(spec),
+            Err(_) => {
+                return Err(RpcError::new(
+                    ErrorCode::InternalError,
+                    "no tokio runtime to run the session",
+                ));
+            }
+        }?;
+        let (info, owned) = self.start(pty, size, Some(owner))?;
+        let (tap, exit) =
+            owned.ok_or_else(|| RpcError::new(ErrorCode::InternalError, "no output tap"))?;
+        Ok(OwnedSession { info, tap, exit })
+    }
+
+    /// Spawn spec for `session.create`.
+    fn user_spec(&self, p: &SessionCreateParams) -> Result<SpawnSpec, RpcError> {
         if !p.size.is_valid() {
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,
@@ -211,38 +316,29 @@ impl SessionManager {
             }
             None => self.default_cwd.clone().filter(|d| d.is_dir()),
         };
-        spec.cwd.clone_from(&cwd);
+        spec.cwd = cwd;
         spec.size = PtySize {
             cols: p.size.cols,
             rows: p.size.rows,
         };
-        // Sensible terminal defaults for an xterm.js front end; callers may override.
-        for (k, v) in [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")] {
-            if !p.env.contains_key(k) {
-                spec.env.push((k.into(), v.into()));
-            }
-        }
         spec.env.extend(
             p.env
                 .iter()
                 .map(|(k, v)| (OsString::from(k), OsString::from(v))),
         );
+        add_term_defaults(&mut spec);
+        Ok(spec)
+    }
 
-        let title = Path::new(&spec.program)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| spec.program.to_string_lossy().into_owned());
-
-        let program = spec.program.clone();
-        let pty = tokio::task::spawn_blocking(move || forge_pty::spawn(&spec))
-            .await
-            .map_err(|e| RpcError::new(ErrorCode::InternalError, e.to_string()))?
-            .map_err(|e| {
-                RpcError::new(
-                    ErrorCode::SpawnFailed,
-                    format!("{}: {e}", program.to_string_lossy()),
-                )
-            })?;
+    /// Wire up a spawned PTY: I/O threads, pump, exit watcher; registers and
+    /// announces the session. Returns the tap receiver for owned sessions.
+    fn start(
+        self: &Arc<Self>,
+        pty: SpawnedSession,
+        size: TermSize,
+        owner: Option<AgentId>,
+    ) -> Result<(SessionInfo, Option<OwnedParts>), RpcError> {
+        let SpawnedSession { pty, title, cwd } = pty;
         let forge_pty::SpawnedPty {
             control,
             reader,
@@ -253,13 +349,22 @@ impl SessionManager {
         let pid = child.pid();
 
         let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>(INPUT_QUEUE);
+        let (tap_tx, exit_notify, owned) = match owner {
+            Some(_) => {
+                let (tx, rx) = broadcast::channel(TAP_CAPACITY);
+                let (etx, erx) = oneshot::channel();
+                (Some(tx), Some(etx), Some((rx, erx)))
+            }
+            None => (None, None, None),
+        };
         let session = Arc::new(Session {
             id: SessionId(uuid::Uuid::now_v7().to_string()),
+            owner,
             title,
             cwd: cwd.map(|d| d.to_string_lossy().into_owned()),
             created_at_ms: now_ms(),
             shared: Mutex::new(Shared {
-                size: p.size,
+                size,
                 state: SessionState::Running,
                 pid,
                 replay: VecDeque::new(),
@@ -270,6 +375,9 @@ impl SessionManager {
             control: Mutex::new(control),
             killer: Mutex::new(killer),
             input: input_tx,
+            exit_notify: Mutex::new(exit_notify),
+            tap: Mutex::new(tap_tx),
+            output_closed: tokio::sync::watch::Sender::new(false),
         });
 
         let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>(64);
@@ -298,9 +406,10 @@ impl SessionManager {
         tokio::spawn(self.clone().watch_exit(session.clone(), exit_rx));
 
         let info = session.info();
-        tracing::info!(id = %info.id, pid = ?info.pid, title = %info.title, "session created");
+        tracing::info!(id = %info.id, pid = ?info.pid, title = %info.title,
+            owner = ?info.owner, "session created");
         self.emit(Event::SessionCreated { info: info.clone() });
-        Ok(info)
+        Ok((info, owned))
     }
 
     async fn watch_exit(
@@ -334,6 +443,24 @@ impl SessionManager {
             s.closing && !s.closed
         };
         tracing::info!(id = %session.id, ?code, ?signal, "session exited");
+        let exit_tx = lock(&session.exit_notify).take();
+        if let Some(tx) = exit_tx {
+            // Contract with the owner: the tap closes after the last chunk
+            // and no later than the exit report.
+            let mut closed = session.output_closed.subscribe();
+            if tokio::time::timeout(TAP_DRAIN_GRACE, closed.wait_for(|c| *c))
+                .await
+                .is_err()
+            {
+                tracing::debug!(id = %session.id, "output still open after exit; closing the tap");
+            }
+            drop(lock(&session.tap).take());
+            // The owner may be gone already.
+            let _ = tx.send(SessionExit {
+                code,
+                signal: signal.clone(),
+            });
+        }
         self.emit(Event::SessionExited {
             id: session.id.clone(),
             code,
@@ -499,6 +626,19 @@ impl SessionManager {
         Ok(())
     }
 
+    /// `true` when the session's replay holds `needle` (tests).
+    #[cfg(test)]
+    pub(crate) fn replay_contains(&self, id: &SessionId, needle: &[u8]) -> bool {
+        let Ok(session) = self.get(id) else {
+            return false;
+        };
+        let mut s = lock(&session.shared);
+        s.replay
+            .make_contiguous()
+            .windows(needle.len())
+            .any(|w| w == needle)
+    }
+
     /// Hang up every session (daemon shutdown).
     pub(crate) fn shutdown(&self) {
         let sessions: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();
@@ -506,6 +646,38 @@ impl SessionManager {
             let _ = lock(&s.killer).kill();
         }
     }
+}
+
+/// A spawned PTY plus what the session needs to know about it.
+struct SpawnedSession {
+    pty: forge_pty::SpawnedPty,
+    title: String,
+    cwd: Option<PathBuf>,
+}
+
+/// `TERM` / `COLORTERM` defaults for an xterm.js front end, unless set.
+fn add_term_defaults(spec: &mut SpawnSpec) {
+    for (k, v) in [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")] {
+        if !spec.env.iter().any(|(key, _)| key == k) {
+            spec.env.push((k.into(), v.into()));
+        }
+    }
+}
+
+/// Blocking: fork/exec `spec` on a new PTY.
+fn spawn_pty(spec: SpawnSpec) -> Result<SpawnedSession, RpcError> {
+    let title = Path::new(&spec.program)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| spec.program.to_string_lossy().into_owned());
+    let cwd = spec.cwd.clone();
+    let pty = forge_pty::spawn(&spec).map_err(|e| {
+        RpcError::new(
+            ErrorCode::SpawnFailed,
+            format!("{}: {e}", spec.program.to_string_lossy()),
+        )
+    })?;
+    Ok(SpawnedSession { pty, title, cwd })
 }
 
 fn spawn_reader(
@@ -589,6 +761,15 @@ async fn forward(
 async fn pump(session: Arc<Session>, mut out_rx: mpsc::Receiver<Vec<u8>>) {
     while let Some(chunk) = out_rx.recv().await {
         let blocked = queue_chunk(&session, &chunk);
+        // The agent tap never waits: `send` only overwrites the oldest slot
+        // for lagging readers. Skipped while nobody listens.
+        let tap = lock(&session.tap)
+            .as_ref()
+            .filter(|t| t.receiver_count() > 0)
+            .cloned();
+        if let Some(tap) = tap {
+            let _ = tap.send(Arc::from(chunk.as_slice()));
+        }
         if blocked.is_empty() {
             continue;
         }
@@ -609,6 +790,9 @@ async fn pump(session: Arc<Session>, mut out_rx: mpsc::Receiver<Vec<u8>>) {
             detach_slow(&session, &slow);
         }
     }
+    // Closing the tap: its readers see the end of output.
+    drop(lock(&session.tap).take());
+    session.output_closed.send_replace(true);
     tracing::debug!(id = %session.id, "pty output closed");
 }
 
