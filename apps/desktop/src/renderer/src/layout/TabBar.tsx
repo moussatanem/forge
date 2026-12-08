@@ -3,7 +3,8 @@ import { keysFor } from '../keys';
 import { useAgents } from '../store/agents';
 import { useApp } from '../store/app';
 import { useLayout } from '../store/layout';
-import { findPane, isAgentPane, paneSessionId, type TabState } from './tree';
+import { useTabDrag, TAB_DRAG_MIME } from './tab-drag';
+import { findPane, isAgentPane, isDiffPane, paneSessionId, type TabState } from './tree';
 
 function useTabTitle(tab: TabState): string {
   const pane = findPane(tab.root, tab.focusedPaneId);
@@ -14,6 +15,7 @@ function useTabTitle(tab: TabState): string {
     sessionId !== undefined ? (s.sessions[sessionId]?.title ?? null) : null,
   );
   if (agentId !== null) return agentName ?? 'Agent';
+  if (pane !== null && isDiffPane(pane)) return 'Diff';
   return sessionTitle ?? 'Terminal';
 }
 
@@ -40,6 +42,15 @@ function Tab({
       role="tab"
       aria-selected={active}
       data-testid="tab"
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData(TAB_DRAG_MIME, tab.id);
+        e.dataTransfer.effectAllowed = 'move';
+        useTabDrag.getState().start(tab.id);
+      }}
+      onDragEnd={() => {
+        useTabDrag.getState().end();
+      }}
       onMouseDown={(e) => {
         if (e.button === 1) {
           e.preventDefault();

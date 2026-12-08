@@ -41,4 +41,10 @@ createdAtMs: number,
  * user's own terminals. Closing the agent's session ends the agent;
  * removing the agent closes the session.
  */
-owner?: AgentId, };
+owner?: AgentId, 
+/**
+ * Workspace (canonical worktree path) the session is grouped under;
+ * absent for plain shells. Set from `session.create`, or from the agent
+ * for an agent's own session.
+ */
+workspace?: string, };

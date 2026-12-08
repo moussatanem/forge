@@ -1,7 +1,7 @@
 // Offscreen screenshots of the fixture preview (never shown on the display).
 //
 //   pnpm exec vite build --config preview/vite.config.mts
-//   electron preview/capture.mjs <outDir> [views...]      (views: agents detail inbox)
+//   electron preview/capture.mjs <outDir> [views...]      (views: detail agents inbox new diff)
 //
 // Uses the app window's security settings (sandbox, contextIsolation, no node), no preload: the
 // preview installs its own FakeBridge.
@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow } from 'electron';
 
 const [outDir, ...rest] = process.argv.slice(2);
-const views = rest.length > 0 ? rest : ['agents', 'detail', 'inbox'];
+const views = rest.length > 0 ? rest : ['detail', 'agents', 'inbox', 'new', 'diff'];
 if (!outDir) {
   console.error('usage: electron preview/capture.mjs <outDir> [views...]');
   process.exit(2);
@@ -49,7 +49,7 @@ async function capture(view) {
   // Let fetches settle and a few frames paint.
   await new Promise((r) => setTimeout(r, 1200));
   const img = await win.webContents.capturePage();
-  const file = join(outDir, `agents-${view}.png`);
+  const file = join(outDir, `preview-${view}.png`);
   writeFileSync(file, img.toPNG());
   console.log(file);
   win.destroy();

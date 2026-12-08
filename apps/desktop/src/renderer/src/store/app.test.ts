@@ -1,6 +1,6 @@
 import type { SessionInfo } from '@forge/protocol';
 import { describe, expect, it } from 'vitest';
-import { applySessionEvent } from './app';
+import { applySessionEvent, useApp } from './app';
 
 const info: SessionInfo = {
   id: 's1',
@@ -77,5 +77,17 @@ describe('agent-owned sessions', () => {
       sessionId: 's1',
     });
     expect(root?.type === 'split' && root.second).toEqual({ type: 'pane', id: 'p2' });
+  });
+});
+
+describe('overlays', () => {
+  it('track the inbox slide-over and the control room independently', () => {
+    expect(useApp.getState().inboxOpen).toBe(false);
+    useApp.getState().setInboxOpen(true);
+    useApp.getState().setControlRoomOpen(true);
+    expect(useApp.getState().inboxOpen).toBe(true);
+    expect(useApp.getState().controlRoomOpen).toBe(true);
+    useApp.getState().setInboxOpen(false);
+    useApp.getState().setControlRoomOpen(false);
   });
 });

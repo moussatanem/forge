@@ -20,4 +20,10 @@ env?: { [key in string]: string },
 /**
  * Initial size.
  */
-size: TermSize, };
+size: TermSize, 
+/**
+ * Worktree path to group the session under (echoed, canonicalised, in
+ * `SessionInfo::workspace`). Must be an existing directory; also the
+ * default `cwd`.
+ */
+workspace?: string, };

@@ -1,6 +1,8 @@
 // Builds `agent.create`'s location from the New agent dialog fields. Client-side checks only
 // catch obvious mistakes; the daemon (and git) stay authoritative.
-import type { AgentLocation } from '@forge/protocol';
+import type { AgentLocation, RepoDetection } from '@forge/protocol';
+import type { ForgeBridge } from '../../../shared/bridge';
+import { call } from '../daemon';
 
 export type RunIn = 'dir' | 'worktree';
 
@@ -45,4 +47,28 @@ export function buildLocation(runIn: RunIn, dir: string, branch: string): Locati
     location:
       b === '' ? { kind: 'worktree', repo: path } : { kind: 'worktree', repo: path, branch: b },
   };
+}
+
+/** One line about what a folder is, from `workspace.detect` (shown under the folder field). */
+export function describeDetection(d: RepoDetection): string {
+  if (!d.isRepo) return 'A plain folder. The agent works directly in it.';
+  const where = d.root ?? d.path;
+  const branch = d.branch !== undefined ? ` on ${d.branch}` : '';
+  return d.project !== undefined
+    ? `Inside the project ${d.project}${branch}. A new worktree keeps the agent's changes apart.`
+    : `Inside the git repository ${where}${branch}, which is not a project yet.`;
+}
+
+/** Asks the daemon what `path` is; null when it cannot say (not an absolute path, an error). */
+export async function detectFolder(
+  path: string,
+  bridge?: ForgeBridge,
+): Promise<RepoDetection | null> {
+  const p = path.trim();
+  if (!p.startsWith('/')) return null;
+  try {
+    return await call('workspace.detect', { path: p }, bridge);
+  } catch {
+    return null;
+  }
 }

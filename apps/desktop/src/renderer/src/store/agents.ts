@@ -482,6 +482,16 @@ export function reduceEvent(d: AgentsData, e: DaemonEvent, now: number): [Agents
     case 'sessionCwdChanged':
     case 'sessionDetached':
       return [d, NO_EFFECTS];
+    case 'projectAdded':
+    case 'projectRemoved':
+    case 'worktreeAdded':
+    case 'worktreeRemoved':
+    case 'worktreeUpdated':
+    case 'recorderRunChanged':
+    case 'recorderStepAdded':
+    case 'recorderStepUpdated':
+      // Folded by the workspace store (sidebar).
+      return [d, NO_EFFECTS];
     case 'resync':
       // Reloading is a side effect: agents/controller.ts handles it (`resyncTopics`).
       return [d, NO_EFFECTS];

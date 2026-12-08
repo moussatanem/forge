@@ -5,8 +5,12 @@ import {
   commandsFor,
   detectPlatform,
   formatKeys,
+  isProtectedKey,
   KEYMAP,
   parseBinding,
+  PROTECTED_EXCEPTIONS,
+  TERMINAL_FIRST_COMMANDS,
+  type CommandId,
   type Platform,
 } from './keymap';
 
@@ -37,27 +41,124 @@ describe('keymap', () => {
     }
   });
 
-  it('binds the view, agent and inbox commands on both platforms', () => {
-    const ev = { ctrlKey: true, shiftKey: true, altKey: false, metaKey: false };
-    expect(commandForEvent('linux', false, { ...ev, code: 'Digit1' })).toBe('view.terminals');
-    expect(commandForEvent('linux', false, { ...ev, code: 'Digit2' })).toBe('view.agents');
-    expect(commandForEvent('linux', false, { ...ev, code: 'Digit3' })).toBe('view.inbox');
-    expect(commandForEvent('linux', false, { ...ev, code: 'KeyN' })).toBe('agent.new');
-    const mac = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: true };
-    expect(commandForEvent('mac', false, { ...mac, code: 'Digit2' })).toBe('view.agents');
-    expect(commandForEvent('mac', false, { ...mac, code: 'Period' })).toBe('agent.interrupt');
-    expect(
-      commandForEvent('mac', false, { ...mac, shiftKey: true, altKey: true, code: 'KeyY' }),
-    ).toBe('inbox.allowAlways');
+  it('binds the D-049 commands on both platforms', () => {
+    const L = { ctrlKey: true, shiftKey: true, altKey: false, metaKey: false };
+    const M = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: true };
+    const lin = (code: string, over = {}): CommandId | null =>
+      commandForEvent('linux', false, { ...L, ...over, code });
+    const mac = (code: string, over = {}): CommandId | null =>
+      commandForEvent('mac', false, { ...M, ...over, code });
+    expect(lin('Digit1')).toBe('sidebar.focus');
+    expect(lin('Digit2')).toBe('view.controlRoom');
+    expect(lin('Digit3')).toBe('inbox.toggle');
+    expect(lin('KeyB')).toBe('sidebar.toggle');
+    expect(lin('KeyJ')).toBe('jump.open');
+    expect(lin('KeyN')).toBe('worktree.compose');
+    expect(lin('KeyY')).toBe('agent.toggleView');
+    expect(lin('KeyO')).toBe('inbox.allowOnce');
+    expect(lin('KeyO', { altKey: true })).toBe('inbox.allowAlways');
+    expect(lin('KeyD', { altKey: true })).toBe('worktree.diff');
+    expect(lin('KeyK', { altKey: true })).toBe('keys.terminalFirst');
+    expect(mac('Digit1')).toBe('sidebar.focus');
+    expect(mac('Digit2')).toBe('view.controlRoom');
+    expect(mac('Digit3')).toBe('inbox.toggle');
+    expect(mac('KeyB')).toBe('sidebar.toggle');
+    expect(mac('KeyJ')).toBe('jump.open');
+    expect(mac('KeyN')).toBe('worktree.compose');
+    expect(mac('KeyJ', { shiftKey: true })).toBe('agent.toggleView');
+    expect(mac('KeyY', { shiftKey: true })).toBe('inbox.allowOnce');
+    expect(mac('KeyY', { shiftKey: true, altKey: true })).toBe('inbox.allowAlways');
+    expect(mac('KeyD', { altKey: true })).toBe('worktree.diff');
+    expect(mac('KeyK', { altKey: true })).toBe('keys.terminalFirst');
+    expect(mac('Period')).toBe('agent.interrupt');
+    expect(lin('Backspace')).toBe('agent.remove');
+    expect(mac('Backspace', { shiftKey: true })).toBe('agent.remove');
   });
 
-  it('binds the agent view toggle and remove on both platforms', () => {
-    const linux = { ctrlKey: true, shiftKey: true, altKey: false, metaKey: false };
-    const mac = { ctrlKey: false, shiftKey: true, altKey: false, metaKey: true };
-    expect(commandForEvent('linux', false, { ...linux, code: 'KeyJ' })).toBe('agent.toggleView');
-    expect(commandForEvent('mac', false, { ...mac, code: 'KeyJ' })).toBe('agent.toggleView');
-    expect(commandForEvent('linux', false, { ...linux, code: 'Backspace' })).toBe('agent.remove');
-    expect(commandForEvent('mac', false, { ...mac, code: 'Backspace' })).toBe('agent.remove');
+  it('never binds a protected terminal key, except the documented exceptions', () => {
+    for (const platform of PLATFORMS) {
+      for (const c of commandsFor(platform, true)) {
+        const spec = c.keys[platform];
+        if (PROTECTED_EXCEPTIONS[platform].includes(spec)) continue;
+        expect(isProtectedKey(platform, c.binding), `${c.id} ${spec}`).toBe(false);
+      }
+    }
+    expect(PROTECTED_EXCEPTIONS.linux).toEqual(['Ctrl+PageUp', 'Ctrl+PageDown']);
+    expect(commandsFor('linux', false).map((c) => c.keys.linux)).toEqual(
+      expect.arrayContaining([...PROTECTED_EXCEPTIONS.linux]),
+    );
+  });
+
+  it.each([
+    ['linux', 'Ctrl+C'],
+    ['linux', 'Ctrl+K'],
+    ['linux', 'Ctrl+1'],
+    ['linux', 'Ctrl+['],
+    ['linux', 'Ctrl+\\'],
+    ['linux', 'Ctrl+Space'],
+    ['linux', 'Alt+B'],
+    ['linux', 'Alt+Shift+F'],
+    ['linux', 'Ctrl+Alt+T'],
+    ['linux', 'Ctrl+Shift+C'],
+    ['linux', 'Ctrl+Shift+V'],
+    ['linux', 'Escape'],
+    ['linux', 'Tab'],
+    ['linux', 'Shift+Tab'],
+    ['linux', 'F5'],
+    ['linux', 'ArrowLeft'],
+    ['linux', 'Ctrl+ArrowLeft'],
+    ['linux', 'Alt+ArrowRight'],
+    ['linux', 'Home'],
+    ['linux', 'PageUp'],
+    ['mac', 'Ctrl+C'],
+    ['mac', 'Ctrl+Shift+T'],
+    ['mac', 'Alt+B'],
+    ['mac', 'Ctrl+Alt+Shift+D'],
+    ['mac', 'Escape'],
+    ['mac', 'Tab'],
+    ['mac', 'F5'],
+    ['mac', 'ArrowLeft'],
+  ] as const)('protects %s %s', (platform, spec) => {
+    expect(isProtectedKey(platform, parseBinding(spec))).toBe(true);
+  });
+
+  it.each([
+    ['linux', 'Ctrl+Shift+K'],
+    ['linux', 'Ctrl+Alt+Shift+K'],
+    ['linux', 'Ctrl+Shift+1'],
+    ['linux', 'Ctrl+Alt+Shift+W'],
+    ['mac', 'Cmd+K'],
+    ['mac', 'Cmd+Alt+K'],
+    ['mac', 'Cmd+Shift+['],
+  ] as const)('leaves %s %s to the app', (platform, spec) => {
+    expect(isProtectedKey(platform, parseBinding(spec))).toBe(false);
+  });
+
+  it('in terminal-keys-first mode only the palette and the mode toggle fire over a terminal', () => {
+    const L = { ctrlKey: true, shiftKey: true, altKey: false, metaKey: false };
+    const mode = { terminalFirst: true, terminalFocused: true };
+    const onTerminal = { ...mode, terminalFocused: true };
+    const elsewhere = { terminalFirst: true, terminalFocused: false };
+    for (const c of commandsFor('linux', true)) {
+      const b = c.binding;
+      const e = {
+        ctrlKey: b.ctrl,
+        shiftKey: b.shift,
+        altKey: b.alt,
+        metaKey: b.meta,
+        code: b.code,
+      };
+      const got = commandForEvent('linux', true, e, onTerminal);
+      expect(got).toBe(TERMINAL_FIRST_COMMANDS.includes(c.id) ? c.id : null);
+      expect(commandForEvent('linux', true, e, elsewhere)).toBe(c.id);
+      expect(
+        commandForEvent('linux', true, e, { terminalFirst: false, terminalFocused: true }),
+      ).toBe(c.id);
+    }
+    expect(TERMINAL_FIRST_COMMANDS).toEqual(['palette.toggle', 'keys.terminalFirst']);
+    expect(commandForEvent('linux', false, { ...L, code: 'KeyK' }, onTerminal)).toBe(
+      'palette.toggle',
+    );
   });
 
   it('parses bindings', () => {

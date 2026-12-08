@@ -16,10 +16,14 @@ export type CommandId =
   | 'pane.focusNext'
   | 'pane.focusPrev'
   | 'pane.reattach'
-  | 'view.terminals'
-  | 'view.agents'
-  | 'view.inbox'
-  | 'agent.new'
+  | 'jump.open'
+  | 'worktree.compose'
+  | 'worktree.diff'
+  | 'sidebar.focus'
+  | 'sidebar.toggle'
+  | 'view.controlRoom'
+  | 'inbox.toggle'
+  | 'keys.terminalFirst'
   | 'agent.interrupt'
   | 'agent.toggleView'
   | 'agent.remove'
@@ -64,13 +68,29 @@ export const KEYMAP: readonly KeymapEntry[] = [
     keys: { mac: 'Cmd+Shift+A', linux: 'Ctrl+Shift+A' },
   },
   {
-    id: 'view.terminals',
-    title: 'Show Terminals',
-    keys: { mac: 'Cmd+1', linux: 'Ctrl+Shift+1' },
+    id: 'jump.open',
+    title: 'Jump to Worktree or Agent',
+    keys: { mac: 'Cmd+J', linux: 'Ctrl+Shift+J' },
   },
-  { id: 'view.agents', title: 'Show Agents', keys: { mac: 'Cmd+2', linux: 'Ctrl+Shift+2' } },
-  { id: 'view.inbox', title: 'Show Inbox', keys: { mac: 'Cmd+3', linux: 'Ctrl+Shift+3' } },
-  { id: 'agent.new', title: 'New Agent', keys: { mac: 'Cmd+Shift+N', linux: 'Ctrl+Shift+N' } },
+  {
+    id: 'worktree.compose',
+    title: 'New Worktree or Agent',
+    keys: { mac: 'Cmd+N', linux: 'Ctrl+Shift+N' },
+  },
+  {
+    id: 'worktree.diff',
+    title: 'Review Worktree Diff',
+    keys: { mac: 'Cmd+Alt+D', linux: 'Ctrl+Alt+Shift+D' },
+  },
+  { id: 'sidebar.focus', title: 'Focus Sidebar', keys: { mac: 'Cmd+1', linux: 'Ctrl+Shift+1' } },
+  { id: 'view.controlRoom', title: 'Control Room', keys: { mac: 'Cmd+2', linux: 'Ctrl+Shift+2' } },
+  { id: 'inbox.toggle', title: 'Toggle Inbox', keys: { mac: 'Cmd+3', linux: 'Ctrl+Shift+3' } },
+  { id: 'sidebar.toggle', title: 'Toggle Sidebar', keys: { mac: 'Cmd+B', linux: 'Ctrl+Shift+B' } },
+  {
+    id: 'keys.terminalFirst',
+    title: 'Toggle Terminal Keys First',
+    keys: { mac: 'Cmd+Alt+K', linux: 'Ctrl+Alt+Shift+K' },
+  },
   {
     id: 'agent.interrupt',
     title: 'Interrupt Focused Agent',
@@ -79,7 +99,7 @@ export const KEYMAP: readonly KeymapEntry[] = [
   {
     id: 'agent.toggleView',
     title: 'Agent: Toggle Terminal / Activity',
-    keys: { mac: 'Cmd+Shift+J', linux: 'Ctrl+Shift+J' },
+    keys: { mac: 'Cmd+Shift+J', linux: 'Ctrl+Shift+Y' },
   },
   {
     id: 'agent.remove',
@@ -89,12 +109,12 @@ export const KEYMAP: readonly KeymapEntry[] = [
   {
     id: 'inbox.allowOnce',
     title: 'Inbox: Allow Once',
-    keys: { mac: 'Cmd+Shift+Y', linux: 'Ctrl+Shift+Y' },
+    keys: { mac: 'Cmd+Shift+Y', linux: 'Ctrl+Shift+O' },
   },
   {
     id: 'inbox.allowAlways',
     title: 'Inbox: Always Allow',
-    keys: { mac: 'Cmd+Alt+Shift+Y', linux: 'Ctrl+Alt+Shift+Y' },
+    keys: { mac: 'Cmd+Alt+Shift+Y', linux: 'Ctrl+Alt+Shift+O' },
   },
   {
     id: 'inbox.reject',
@@ -174,7 +194,72 @@ export interface KeyEventLike {
   readonly altKey: boolean;
   readonly metaKey: boolean;
   readonly code: string;
+  /** Used to tell whether a terminal has focus (xterm's helper textarea lives in `.xterm`). */
+  readonly target?: unknown;
 }
+
+/** Commands that stay active while a terminal is focused in "terminal keys first" mode. */
+export const TERMINAL_FIRST_COMMANDS: readonly CommandId[] = [
+  'palette.toggle',
+  'keys.terminalFirst',
+];
+
+export interface KeyMode {
+  readonly terminalFirst: boolean;
+  readonly terminalFocused: boolean;
+}
+
+let terminalFirstMode = false;
+
+/** Set from the persisted preference (store/prefs.ts); read by every shortcut check. */
+export function setTerminalFirst(on: boolean): void {
+  terminalFirstMode = on;
+}
+
+function isTerminalTarget(target: unknown): boolean {
+  const t = target as { closest?: (sel: string) => unknown } | null | undefined;
+  return typeof t?.closest === 'function' && t.closest('.xterm') !== null;
+}
+
+/** Mode derived from the global preference and the event's target. */
+export function modeForEvent(e: KeyEventLike): KeyMode {
+  return { terminalFirst: terminalFirstMode, terminalFocused: isTerminalTarget(e.target) };
+}
+
+/**
+ * Whether a binding would take a key combination the terminal needs (D-049).
+ * Linux: Ctrl+<char> without Shift, Alt without Ctrl+Shift, Ctrl+Alt+<letter> without Shift,
+ * Ctrl+Shift+C/V (copy/paste), plus the keys every TUI uses. macOS: every Ctrl or Alt combo
+ * without Cmd; Cmd combos are free. Exception: Linux Ctrl+PageUp/PageDown switch tabs.
+ */
+export function isProtectedKey(platform: Platform, b: Binding): boolean {
+  const navKey = /^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(b.code);
+  const fKey = /^F([1-9]|1[0-2])$/.test(b.code);
+  if (platform === 'mac') {
+    if (b.meta) return false;
+    return b.ctrl || b.alt || b.code === 'Escape' || b.code === 'Tab' || navKey || fKey;
+  }
+  if (b.code === 'Escape' || b.code === 'Tab') return true;
+  if (!b.ctrl && !b.alt && !b.shift && (fKey || navKey)) return true;
+  if (b.code.startsWith('Arrow') && (b.ctrl || b.alt)) return true;
+  if (navKey && !b.ctrl && !b.alt) return true;
+  const charKey =
+    /^(Key|Digit)/.test(b.code) ||
+    /^(BracketLeft|BracketRight|Backslash|Space|Minus|Backquote|Quote|Semicolon|Comma|Period|Slash|Equal)$/.test(
+      b.code,
+    );
+  if (b.ctrl && !b.alt && !b.shift && charKey) return true;
+  if (b.alt && !(b.ctrl && b.shift)) return true;
+  if (b.ctrl && b.alt && !b.shift && b.code.startsWith('Key')) return true;
+  if (b.ctrl && b.shift && !b.alt && (b.code === 'KeyC' || b.code === 'KeyV')) return true;
+  return false;
+}
+
+/** Documented protected-key exceptions: Linux Ctrl+PageUp/PageDown (tab.prev / tab.next). */
+export const PROTECTED_EXCEPTIONS: Readonly<Record<Platform, readonly string[]>> = {
+  mac: [],
+  linux: ['Ctrl+PageUp', 'Ctrl+PageDown'],
+};
 
 export function matchesBinding(b: Binding, e: KeyEventLike): boolean {
   return (
@@ -202,8 +287,14 @@ export function commandForEvent(
   platform: Platform,
   dev: boolean,
   e: KeyEventLike,
+  mode: KeyMode = modeForEvent(e),
 ): CommandId | null {
-  return commandsFor(platform, dev).find((c) => matchesBinding(c.binding, e))?.id ?? null;
+  const id = commandsFor(platform, dev).find((c) => matchesBinding(c.binding, e))?.id ?? null;
+  if (id === null) return null;
+  if (mode.terminalFirst && mode.terminalFocused && !TERMINAL_FIRST_COMMANDS.includes(id)) {
+    return null;
+  }
+  return id;
 }
 
 const MAC_SYMBOLS: Readonly<Record<string, string>> = {

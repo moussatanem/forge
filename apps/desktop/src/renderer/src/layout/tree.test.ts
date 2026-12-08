@@ -21,7 +21,9 @@ import {
   openAgentPane,
   paneSessionId,
   type IdGen,
+  moveTabToPane,
   type LayoutNode,
+  type LayoutState,
 } from './tree';
 import { must } from '../testing/must';
 
@@ -237,5 +239,55 @@ describe('agent panes', () => {
     expect(parseLayout(wrap({ type: 'pane', kind: 'agent', id: 'p', agentId: 3 }))).toBeNull();
     expect(parseLayout(wrap({ type: 'pane', kind: 'browser', id: 'p' }))).toBeNull();
     expect(parseLayout(wrap({ type: 'pane', kind: 'terminal', id: 'p' }))).not.toBeNull();
+  });
+});
+
+describe('moveTabToPane', () => {
+  function twoTabs(): LayoutState {
+    const g = ids();
+    let l = addTab(EMPTY_LAYOUT, g); // tab id2 pane id1
+    l = addTab(l, g); // tab id4 pane id3
+    return l;
+  }
+  const first = (l: LayoutState): string => must(l.tabs[0]).id;
+  const second = (l: LayoutState): string => must(l.tabs[1]).id;
+
+  it.each([
+    ['left', 'row', 'first'],
+    ['right', 'row', 'second'],
+    ['top', 'column', 'first'],
+    ['bottom', 'column', 'second'],
+  ] as const)('drops on the %s edge', (edge, direction, side) => {
+    const l = twoTabs();
+    const target = must(l.tabs[0]);
+    const moved = must(l.tabs[1]);
+    const next = moveTabToPane(l, moved.id, target.focusedPaneId, edge, ids());
+    expect(next.tabs).toHaveLength(1);
+    const tab = must(next.tabs[0]);
+    expect(tab.id).toBe(target.id);
+    expect(next.activeTabId).toBe(target.id);
+    expect(tab.focusedPaneId).toBe(moved.focusedPaneId);
+    expect(tab.root).toMatchObject({ type: 'split', direction, ratio: 0.5 });
+    const split = tab.root as Extract<LayoutNode, { type: 'split' }>;
+    const [m, t] = side === 'first' ? [split.first, split.second] : [split.second, split.first];
+    expect(m).toBe(moved.root);
+    expect(t).toBe(target.root);
+  });
+
+  it('moves a whole split tree', () => {
+    let l = twoTabs();
+    l = { ...l, activeTabId: second(l) };
+    l = splitFocused(l, 'row', ids());
+    const moved = must(l.tabs[1]);
+    const next = moveTabToPane(l, moved.id, must(l.tabs[0]).focusedPaneId, 'right', ids());
+    expect(panesOf(must(next.tabs[0]).root)).toHaveLength(3);
+  });
+
+  it('ignores self-drops and unknown ids', () => {
+    const l = twoTabs();
+    const t = must(l.tabs[0]);
+    expect(moveTabToPane(l, t.id, t.focusedPaneId, 'left')).toBe(l);
+    expect(moveTabToPane(l, 'nope', t.focusedPaneId, 'left')).toBe(l);
+    expect(moveTabToPane(l, first(l), 'nope', 'left')).toBe(l);
   });
 });

@@ -8,9 +8,14 @@ import type { InboxItem } from "./InboxItem";
 import type { InboxItemId } from "./InboxItemId";
 import type { InboxOutcome } from "./InboxOutcome";
 import type { InboxResolvedBy } from "./InboxResolvedBy";
+import type { Project } from "./Project";
+import type { RunId } from "./RunId";
+import type { RunInfo } from "./RunInfo";
 import type { SessionId } from "./SessionId";
 import type { SessionInfo } from "./SessionInfo";
+import type { StepInfo } from "./StepInfo";
 import type { Topic } from "./Topic";
+import type { WorktreeEntry } from "./WorktreeEntry";
 
 /**
  * A daemon event.
@@ -125,7 +130,51 @@ outcome: InboxOutcome,
 /**
  * Who ended it.
  */
-by: InboxResolvedBy, } | { "kind": "resync", 
+by: InboxResolvedBy, } | { "kind": "projectAdded", 
+/**
+ * The new project.
+ */
+project: Project, } | { "kind": "projectRemoved", 
+/**
+ * Project path.
+ */
+path: string, } | { "kind": "worktreeAdded", 
+/**
+ * The worktree.
+ */
+worktree: WorktreeEntry, } | { "kind": "worktreeUpdated", 
+/**
+ * The worktree as it is now.
+ */
+worktree: WorktreeEntry, } | { "kind": "worktreeRemoved", 
+/**
+ * Project it belonged to.
+ */
+project: string, 
+/**
+ * Worktree path.
+ */
+path: string, } | { "kind": "recorderRunChanged", 
+/**
+ * The run as it is now.
+ */
+run: RunInfo, } | { "kind": "recorderStepAdded", 
+/**
+ * Run.
+ */
+runId: RunId, 
+/**
+ * The new step.
+ */
+step: StepInfo, } | { "kind": "recorderStepUpdated", 
+/**
+ * Run.
+ */
+runId: RunId, 
+/**
+ * The step as it is now (list form).
+ */
+step: StepInfo, } | { "kind": "resync", 
 /**
  * Topics whose events may have been lost, sorted.
  */

@@ -6,6 +6,7 @@ import { keysFor } from '../keys';
 import { useAgents, type Transcript } from '../store/agents';
 import { useApp } from '../store/app';
 import { useLayout } from '../store/layout';
+import { useWorkspace } from '../store/workspace';
 import { findAgentTerminal } from '../terminal/registry';
 import { AgentActions } from './AgentActions';
 import { AgentTerminal } from './AgentTerminal';
@@ -22,6 +23,7 @@ import {
 } from './format';
 import { ChevronIcon } from './icons';
 import { PlanList } from './PlanList';
+import { RightPanel, TimelineSlot, type RightPanelSection } from './right-panel';
 import { PromptBox } from './PromptBox';
 import { StatusChip } from './StatusChip';
 
@@ -60,26 +62,6 @@ function UsageLine({ usage }: { usage: Usage }): React.JSX.Element | null {
   return <div className="text-[11px] text-muted tabular-nums">{parts.join(' · ')}</div>;
 }
 
-function SideSection({
-  title,
-  aside,
-  children,
-}: {
-  title: string;
-  aside?: React.ReactNode;
-  children: React.ReactNode;
-}): React.JSX.Element {
-  return (
-    <section className="border-b border-line px-3 py-3">
-      <h3 className="mb-2 flex items-center text-[11px] font-medium text-muted">
-        {title}
-        {aside !== undefined && <span className="ml-auto font-normal text-faint">{aside}</span>}
-      </h3>
-      {children}
-    </section>
-  );
-}
-
 function FilesList({ files, cwd }: { files: readonly string[]; cwd: string }): React.JSX.Element {
   return (
     <ul className="space-y-0.5 font-mono text-[11px] text-fg/80" data-testid="files-changed">
@@ -92,34 +74,36 @@ function FilesList({ files, cwd }: { files: readonly string[]; cwd: string }): R
   );
 }
 
-/** Plan, files and usage: a side column in wide panes. */
-function SideColumn({ t, info }: { t: Transcript; info: AgentInfo }): React.JSX.Element {
-  return (
-    <aside className="scroll-quiet hidden w-72 shrink-0 overflow-y-auto border-l border-line bg-chrome/40 @3xl:block">
-      <SideSection title="Plan" aside={t.plan !== null ? planProgress(t.plan) : undefined}>
-        {t.plan === null || t.plan.length === 0 ? (
+/** Sections of the right panel: plan, files changed, usage. */
+function panelSections(t: Transcript, info: AgentInfo): RightPanelSection[] {
+  const sections: RightPanelSection[] = [
+    {
+      id: 'plan',
+      title: 'Plan',
+      aside: t.plan !== null ? planProgress(t.plan) : undefined,
+      body:
+        t.plan === null || t.plan.length === 0 ? (
           <p className="text-[11px] text-faint">No plan reported</p>
         ) : (
           <PlanList entries={t.plan} />
-        )}
-      </SideSection>
-      <SideSection
-        title="Files changed"
-        aside={t.files.length > 0 ? String(t.files.length) : undefined}
-      >
-        {t.files.length === 0 ? (
+        ),
+    },
+    {
+      id: 'files',
+      title: 'Files changed',
+      aside: t.files.length > 0 ? String(t.files.length) : undefined,
+      body:
+        t.files.length === 0 ? (
           <p className="text-[11px] text-faint">None yet</p>
         ) : (
           <FilesList files={t.files} cwd={info.cwd} />
-        )}
-      </SideSection>
-      {t.usage !== null && (
-        <SideSection title="Usage">
-          <UsageLine usage={t.usage} />
-        </SideSection>
-      )}
-    </aside>
-  );
+        ),
+    },
+  ];
+  if (t.usage !== null) {
+    sections.push({ id: 'usage', title: 'Usage', body: <UsageLine usage={t.usage} /> });
+  }
+  return sections;
 }
 
 /** Plan and files on top of the conversation in narrow panes. */
@@ -217,12 +201,14 @@ function Header({
   logOpen,
   onToggleLog,
   hasLog,
+  panelOpen,
 }: {
   info: AgentInfo;
   view: AgentView;
   logOpen: boolean;
   onToggleLog: () => void;
   hasLog: boolean;
+  panelOpen: boolean;
 }): React.JSX.Element {
   const [error, setError] = useState<string | null>(null);
   return (
@@ -243,6 +229,18 @@ function Header({
           >
             Log
             {hasLog && !logOpen && <span className="h-1 w-1 rounded-full bg-muted" />}
+          </button>
+          <button
+            type="button"
+            className={`btn hidden @3xl:inline-flex ${panelOpen ? 'bg-white/[0.06]' : ''}`}
+            aria-pressed={panelOpen}
+            title="Plan, files and usage"
+            data-testid="toggle-right-panel"
+            onClick={() => {
+              useWorkspace.getState().setRightPanelOpen(!panelOpen);
+            }}
+          >
+            Panel
           </button>
           <AgentActions info={info} onError={setError} />
         </div>
@@ -287,13 +285,15 @@ export function AgentPane({ paneId, agentId, focused, showFocus }: Props): React
   const info = useAgents((s) => s.agents[agentId]);
   const listLoaded = useAgents((s) => s.listLoaded);
   const slot = useAgents((s) => s.transcripts[agentId]);
-  const active = useApp((s) => s.view === 'terminals' && !s.paletteOpen);
+  const active = useApp((s) => !s.controlRoomOpen && !s.inboxOpen && !s.paletteOpen);
   const dialogOpen = useAgents((s) => s.newAgentOpen || s.removeTarget !== null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [logOpen, setLogOpen] = useState(false);
   const requestedView = useAgents((s) => s.agentView[agentId]);
   const view = info === undefined ? 'activity' : agentPaneView(info, requestedView);
+  // The panel follows the view until the user decides: open in Activity, closed in Terminal.
+  const panelOpen = useWorkspace((s) => s.rightPanelOpen) ?? view === 'activity';
 
   useEffect(() => {
     void openTranscript(agentId);
@@ -356,18 +356,19 @@ export function AgentPane({ paneId, agentId, focused, showFocus }: Props): React
           view={view}
           logOpen={logOpen}
           hasLog={t.stderr !== ''}
+          panelOpen={panelOpen}
           onToggleLog={() => {
             setLogOpen((o) => !o);
           }}
         />
-        {view === 'terminal' && info.sessionId !== undefined ? (
-          <AgentTerminal
-            paneId={paneId}
-            sessionId={info.sessionId}
-            dimmed={showFocus && !focused}
-          />
-        ) : (
-          <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1">
+          {view === 'terminal' && info.sessionId !== undefined ? (
+            <AgentTerminal
+              paneId={paneId}
+              sessionId={info.sessionId}
+              dimmed={showFocus && !focused}
+            />
+          ) : (
             <Conversation
               entries={t.entries}
               toolCalls={t.toolCalls}
@@ -382,9 +383,14 @@ export function AgentPane({ paneId, agentId, focused, showFocus }: Props): React
                 </p>
               }
             />
-            <SideColumn t={t} info={info} />
-          </div>
-        )}
+          )}
+          {panelOpen && (
+            <RightPanel
+              sections={panelSections(t, info)}
+              timeline={<TimelineSlot agentId={agentId} />}
+            />
+          )}
+        </div>
         {logOpen && (
           <LogDrawer
             text={t.stderr}
@@ -407,7 +413,7 @@ export function AgentPane({ paneId, agentId, focused, showFocus }: Props): React
       data-agent-pane={agentId}
       data-view={view}
       onMouseDown={() => {
-        useLayout.getState().update((l) => focusPane(l, paneId));
+        useLayout.getState().updateAll((l) => focusPane(l, paneId));
       }}
     >
       {showFocus && (

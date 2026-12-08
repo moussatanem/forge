@@ -1,15 +1,18 @@
 import { useEffect } from 'react';
 import type { ConnectionState } from '../../shared/bridge';
-import { ControlRoom } from './agents/ControlRoom';
-import { NewAgentDialog } from './agents/NewAgentDialog';
+import { ControlRoomOverlay } from './agents/ControlRoomOverlay';
+import { Composer } from './composer/Composer';
 import { RemoveAgentDialog } from './agents/RemoveAgentDialog';
-import { ActivityBar } from './chrome/ActivityBar';
 import { StatusBar } from './chrome/StatusBar';
-import { InboxView } from './inbox/InboxView';
+import { InboxSlideOver } from './inbox/InboxSlideOver';
+import { ConfirmDialog } from './sidebar/ConfirmDialog';
+import { Sidebar } from './sidebar/Sidebar';
+import { useWorkspace } from './store/workspace';
 import { SplitView } from './layout/SplitView';
 import { TabBar } from './layout/TabBar';
 import { activeTab, panesOf } from './layout/tree';
 import { CommandPalette } from './palette/CommandPalette';
+import { JumpPalette } from './palette/JumpPalette';
 import { useAgents } from './store/agents';
 import { useApp } from './store/app';
 import { useLayout } from './store/layout';
@@ -65,34 +68,35 @@ function ConnectionNotice({
 export function App(): React.JSX.Element {
   const restored = useLayout((s) => s.restored);
   const tab = useLayout((s) => activeTab(s.layout));
+  // Only the active workspace's tree renders; other workspaces' terminals stay registered (and
+  // attached) in terminal/registry, just detached from the DOM.
+  const workspace = useLayout((s) => s.workspaces.active);
   const conn = useApp((s) => s.connection);
   const paletteOpen = useApp((s) => s.paletteOpen);
-  const view = useApp((s) => s.view);
-  const dialogOpen = useAgents((s) => s.newAgentOpen || s.removeTarget !== null);
+  const overlayOpen = useApp((s) => s.inboxOpen || s.controlRoomOpen);
+  const confirming = useWorkspace((s) => s.confirmation !== null);
+  const dialogOpen = useAgents((s) => s.newAgentOpen || s.removeTarget !== null) || confirming;
+  const sidebarOpen = useWorkspace((s) => s.sidebarOpen);
   const focusedPaneId = tab?.focusedPaneId;
 
   // Keyboard focus follows the focused pane (after commands, tab switches, palette close).
   // Agent panes focus their own prompt box.
   useEffect(() => {
-    if (paletteOpen || dialogOpen || view !== 'terminals' || focusedPaneId === undefined) return;
+    if (paletteOpen || dialogOpen || overlayOpen || focusedPaneId === undefined) return;
     findPaneTerminal(focusedPaneId)?.focus();
-  }, [focusedPaneId, tab?.id, paletteOpen, dialogOpen, view]);
+  }, [focusedPaneId, tab?.id, workspace, paletteOpen, dialogOpen, overlayOpen]);
 
   return (
     <div className="flex h-full flex-col bg-term text-fg">
       <div className="flex min-h-0 flex-1">
-        <ActivityBar />
+        {sidebarOpen && <Sidebar />}
         <div className="relative min-w-0 flex-1">
-          {/* Terminals stay mounted (and sized) while another view shows: only hidden. */}
-          <section
-            className={`absolute inset-0 flex flex-col ${view === 'terminals' ? '' : 'invisible'}`}
-            aria-hidden={view !== 'terminals'}
-          >
+          <section className="absolute inset-0 flex flex-col">
             <TabBar />
             <main className="relative min-h-0 flex-1">
               {restored && tab !== null && (
                 <SplitView
-                  key={tab.id}
+                  key={`${workspace}:${tab.id}`}
                   tabId={tab.id}
                   node={tab.root}
                   focusedPaneId={tab.focusedPaneId}
@@ -101,22 +105,16 @@ export function App(): React.JSX.Element {
               )}
             </main>
           </section>
-          {view === 'agents' && (
-            <section className="absolute inset-0 bg-term">
-              <ControlRoom />
-            </section>
-          )}
-          {view === 'inbox' && (
-            <section className="absolute inset-0 bg-term">
-              <InboxView />
-            </section>
-          )}
+          <InboxSlideOver />
+          <ControlRoomOverlay />
           <ConnectionNotice conn={conn} restored={restored} />
         </div>
       </div>
       <StatusBar />
       <CommandPalette />
-      <NewAgentDialog />
+      <JumpPalette />
+      <Composer />
+      <ConfirmDialog />
       <RemoveAgentDialog />
     </div>
   );

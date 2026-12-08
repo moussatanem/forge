@@ -15,7 +15,8 @@ import {
 } from '@forge/protocol';
 import type { ForgeBridge } from '../../../shared/bridge';
 import { call, DaemonError } from '../daemon';
-import { openAgentPane, type SplitDirection } from '../layout/tree';
+import type { SplitDirection } from '../layout/tree';
+import { openAgentTab } from '../sidebar/controller';
 import { errorText, gitErrorOf } from './errors';
 import type { AgentView } from './format';
 import {
@@ -33,7 +34,6 @@ import {
   type Effects,
 } from '../store/agents';
 import { useApp } from '../store/app';
-import { useLayout } from '../store/layout';
 
 export interface AgentDeps {
   readonly bridge: ForgeBridge;
@@ -292,8 +292,9 @@ export async function respondInbox(itemId: string, decision: InboxDecision): Pro
 }
 
 /**
- * Opens (or focuses) an agent's detail pane and shows the terminals area; `view` picks the pane's
- * view (terminal agents only have a terminal view).
+ * Opens (or focuses) an agent's tab in its workspace (D-047), switching to that workspace, and
+ * shows the terminals area; `view` picks the pane's view (terminal agents only have a terminal
+ * view).
  */
 export function showAgent(
   agentId: AgentId,
@@ -301,12 +302,14 @@ export function showAgent(
   view?: AgentView,
 ): void {
   if (view !== undefined) useAgents.getState().setAgentView(agentId, view);
-  useLayout.getState().update((l) => openAgentPane(l, agentId, where));
-  useApp.getState().setView('terminals');
+  openAgentTab(agentId, { where });
+  // Overlays would hide the pane that was just opened.
+  useApp.getState().setControlRoomOpen(false);
+  useApp.getState().setInboxOpen(false);
 }
 
-/** Inbox shortcut target: the selected (or oldest) pending item, only while the inbox shows. */
+/** Inbox shortcut target: the selected (or oldest) pending item, only while the slide-over shows. */
 export function inboxTarget(): InboxItem | null {
-  if (useApp.getState().view !== 'inbox') return null;
+  if (!useApp.getState().inboxOpen) return null;
   return selectedInboxItem(useAgents.getState());
 }

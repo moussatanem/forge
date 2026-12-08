@@ -31,4 +31,8 @@ locations: Array<ToolCallLocation>,
 /**
  * Content produced so far.
  */
-content: Array<ToolContent>, };
+content: Array<ToolContent>, 
+/**
+ * Command line, for `execute` tool calls when the harness exposes it.
+ */
+command?: string, };

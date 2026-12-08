@@ -76,7 +76,7 @@ export function daemonResponder(
     if (req.method === 'system.hello') {
       return { result: { protocolVersion: PROTOCOL_VERSION, daemonVersion, capabilities: [] } };
     }
-    if (req.method === 'subscribe') return { result: { topics: ['sessions', 'agents', 'inbox'] } };
+    if (req.method === 'subscribe') return { result: { topics: ['sessions', 'agents', 'inbox', 'workspace', 'recorder'] } };
     return rest(req);
   };
 }

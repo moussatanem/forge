@@ -4,6 +4,7 @@ import { commandForEvent } from '../keymap';
 import { activeTab, assignSession, focusPane } from '../layout/tree';
 import { IS_DEV, PLATFORM } from '../platform';
 import { useApp } from '../store/app';
+import { worktreePathOf, workspaceOfPane } from '../layout/workspaces';
 import { useLayout } from '../store/layout';
 import { PaneTerminal, type PaneHooks } from './PaneTerminal';
 
@@ -14,7 +15,7 @@ let connection: ConnectionState | null = null;
 
 const hooks: PaneHooks = {
   onSession: (paneId, sessionId) => {
-    useLayout.getState().update((l) => assignSession(l, paneId, sessionId));
+    useLayout.getState().updateAll((l) => assignSession(l, paneId, sessionId));
   },
   onStatus: (paneId, status) => {
     useApp.getState().setPaneStatus(paneId, status);
@@ -23,13 +24,17 @@ const hooks: PaneHooks = {
     useApp.getState().setPaneNotice(paneId, text);
   },
   onFocus: (paneId) => {
-    useLayout.getState().update((l) => focusPane(l, paneId));
+    useLayout.getState().updateAll((l) => focusPane(l, paneId));
   },
   wantsFocus: (paneId) =>
     !useApp.getState().paletteOpen &&
     activeTab(useLayout.getState().layout)?.focusedPaneId === paneId,
   isAppShortcut: (e) => e.type === 'keydown' && commandForEvent(PLATFORM, IS_DEV, e) !== null,
   sessionInfo: (id) => useApp.getState().sessions[id],
+  workspaceOf: (paneId) => {
+    const key = workspaceOfPane(useLayout.getState().workspaces, paneId);
+    return key === null ? undefined : (worktreePathOf(key) ?? undefined);
+  },
 };
 
 /** Registry key of the live terminal shown inside agent pane `paneId`. */
@@ -46,7 +51,7 @@ function agentHooks(paneId: string): PaneHooks {
     ...hooks,
     onSession: () => undefined,
     onFocus: () => {
-      useLayout.getState().update((l) => focusPane(l, paneId));
+      useLayout.getState().updateAll((l) => focusPane(l, paneId));
     },
     wantsFocus: () => hooks.wantsFocus(paneId),
   };

@@ -22,15 +22,33 @@ export interface AgentPaneNode {
   readonly agentId: string;
 }
 
-export type PaneNode = TerminalPaneNode | AgentPaneNode;
+/** A read-only diff of a worktree against a base ref (the daemon picks the default base). */
+export interface DiffPaneNode {
+  readonly type: 'pane';
+  readonly kind: 'diff';
+  readonly id: string;
+  /** Absolute path of the worktree whose changes are shown. */
+  readonly worktreePath: string;
+  readonly base?: string;
+}
+
+export type PaneNode = TerminalPaneNode | AgentPaneNode | DiffPaneNode;
 
 export function isAgentPane(p: PaneNode): p is AgentPaneNode {
   return p.kind === 'agent';
 }
 
-/** Session of a terminal pane; undefined for agent panes and panes without a session yet. */
+export function isDiffPane(p: PaneNode): p is DiffPaneNode {
+  return p.kind === 'diff';
+}
+
+export function isTerminalPane(p: PaneNode): p is TerminalPaneNode {
+  return p.kind === undefined || p.kind === 'terminal';
+}
+
+/** Session of a terminal pane; undefined for other panes and panes without a session yet. */
 export function paneSessionId(p: PaneNode): string | undefined {
-  return isAgentPane(p) ? undefined : p.sessionId;
+  return isTerminalPane(p) ? p.sessionId : undefined;
 }
 
 export interface SplitNode {
@@ -56,6 +74,7 @@ export interface LayoutState {
   readonly activeTabId: string | null;
 }
 
+/** Version of the single-tab-list layout documents written before per-workspace layouts. */
 export const LAYOUT_VERSION = 1;
 export const MIN_RATIO = 0.05;
 
@@ -123,7 +142,7 @@ export function setPaneSession(
   sessionId: string | undefined,
 ): LayoutNode {
   return mapPane(node, paneId, (p) => {
-    if (isAgentPane(p)) return p;
+    if (!isTerminalPane(p)) return p;
     return sessionId === undefined ? { type: 'pane', id: p.id } : { ...p, sessionId };
   });
 }
@@ -161,7 +180,8 @@ export function addTab(state: LayoutState, ids: IdGen = defaultIdGen): LayoutSta
   return addTabWith(state, { type: 'pane', id: ids() }, ids);
 }
 
-function addTabWith(state: LayoutState, pane: PaneNode, ids: IdGen): LayoutState {
+/** Opens a new tab holding `pane` after the active one and activates it. */
+export function addTabWith(state: LayoutState, pane: PaneNode, ids: IdGen): LayoutState {
   const tab: TabState = { id: ids(), root: pane, focusedPaneId: pane.id };
   const i = state.tabs.findIndex((t) => t.id === state.activeTabId);
   const tabs = [...state.tabs];
@@ -283,6 +303,41 @@ export function openAgentPane(
   return replaceTab(state, { ...tab, root, focusedPaneId: pane.id });
 }
 
+export type DropEdge = 'left' | 'right' | 'top' | 'bottom';
+
+/**
+ * Drags tab `tabId` onto an edge of pane `paneId` (in another tab): the tab's whole split tree
+ * becomes a new split beside that pane and the tab disappears. The moved tab's focused pane gets
+ * focus and the target tab becomes active. Dropping a tab on itself, or onto unknown ids, is a
+ * no-op (same state object).
+ */
+export function moveTabToPane(
+  state: LayoutState,
+  tabId: string,
+  paneId: string,
+  edge: DropEdge,
+  ids: IdGen = defaultIdGen,
+): LayoutState {
+  const source = state.tabs.find((t) => t.id === tabId);
+  const target = state.tabs.find((t) => findPane(t.root, paneId) !== null);
+  if (source === undefined || target === undefined || source.id === target.id) return state;
+  const direction: SplitDirection = edge === 'left' || edge === 'right' ? 'row' : 'column';
+  const moved = edge === 'left' || edge === 'top' ? 'first' : 'second';
+  const splitId = ids();
+  const root = mapPane(target.root, paneId, (p) => ({
+    type: 'split',
+    id: splitId,
+    direction,
+    ratio: 0.5,
+    first: moved === 'first' ? source.root : p,
+    second: moved === 'first' ? p : source.root,
+  }));
+  const tabs = state.tabs
+    .filter((t) => t.id !== source.id)
+    .map((t) => (t.id === target.id ? { ...t, root, focusedPaneId: source.focusedPaneId } : t));
+  return { tabs, activeTabId: target.id };
+}
+
 /** Sets the session of a pane wherever it is. */
 export function assignSession(
   state: LayoutState,
@@ -325,7 +380,7 @@ export function serializeLayout(state: LayoutState): SerializedLayout {
   };
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
+export function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
@@ -339,6 +394,15 @@ function parseNode(v: unknown, seen: Set<string>, depth: number): LayoutNode | n
       const agentId = v['agentId'];
       return typeof agentId === 'string' && agentId !== ''
         ? { type: 'pane', kind: 'agent', id, agentId }
+        : null;
+    }
+    if (v['kind'] === 'diff') {
+      const worktreePath = v['worktreePath'];
+      const base = v['base'];
+      if (typeof worktreePath !== 'string' || worktreePath === '') return null;
+      if (base === undefined) return { type: 'pane', kind: 'diff', id, worktreePath };
+      return typeof base === 'string' && base !== ''
+        ? { type: 'pane', kind: 'diff', id, worktreePath, base }
         : null;
     }
     if (v['kind'] !== undefined && v['kind'] !== 'terminal') return null;
@@ -357,13 +421,20 @@ function parseNode(v: unknown, seen: Set<string>, depth: number): LayoutNode | n
   return { type: 'split', id, direction, ratio, first, second };
 }
 
-/** Parses a stored layout. Anything malformed or from another version yields null. */
-export function parseLayout(v: unknown): LayoutState | null {
-  if (!isRecord(v) || v['version'] !== LAYOUT_VERSION || !Array.isArray(v['tabs'])) return null;
-  const seen = new Set<string>();
+/**
+ * Parses a stored tab list. `seen` collects tab, pane and split ids so they stay unique across a
+ * whole document (pane ids key the terminal registry). Malformed input yields null.
+ */
+export function parseTabs(
+  tabsValue: unknown,
+  active: unknown,
+  seen: Set<string>,
+): LayoutState | null {
+  if (!Array.isArray(tabsValue)) return null;
   const tabs: TabState[] = [];
-  for (const t of v['tabs'] as unknown[]) {
-    if (!isRecord(t) || typeof t['id'] !== 'string' || seen.has(t['id'])) return null;
+  for (const t of tabsValue as unknown[]) {
+    if (!isRecord(t) || typeof t['id'] !== 'string' || t['id'] === '' || seen.has(t['id']))
+      return null;
     seen.add(t['id']);
     const root = parseNode(t['root'], seen, 0);
     if (root === null) return null;
@@ -372,10 +443,15 @@ export function parseLayout(v: unknown): LayoutState | null {
       typeof focused === 'string' && findPane(root, focused) !== null ? focused : firstPaneId(root);
     tabs.push({ id: t['id'], root, focusedPaneId });
   }
-  const active = v['activeTabId'];
   const activeTabId =
     typeof active === 'string' && tabs.some((t) => t.id === active)
       ? active
       : (tabs[0]?.id ?? null);
   return { tabs, activeTabId };
+}
+
+/** Parses a version 1 layout document. Anything malformed or from another version yields null. */
+export function parseLayout(v: unknown): LayoutState | null {
+  if (!isRecord(v) || v['version'] !== LAYOUT_VERSION) return null;
+  return parseTabs(v['tabs'], v['activeTabId'], new Set());
 }

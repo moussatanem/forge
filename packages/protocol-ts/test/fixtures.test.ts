@@ -27,9 +27,14 @@ import {
   type MethodName,
   type MethodParams,
   type MethodResult,
+  type Project,
+  type RunInfo,
+  type StepInfo,
   type RpcFailure,
   type RpcNotification,
   type SessionInfo,
+  type WorktreeEntry,
+  type WorktreeInfo,
 } from '../src/index';
 
 const FIXTURES = fileURLToPath(
@@ -158,6 +163,17 @@ const UPDATES: AgentUpdate[] = [
     content: [{ kind: 'diff', ...DIFF_EDIT }],
   },
   { kind: 'filesChanged', paths: [`${WT}/DEMO.md`, `${WT}/README.md`] },
+  {
+    kind: 'toolCall',
+    toolCallId: 'call-4',
+    title: 'Run make test',
+    toolKind: 'execute',
+    status: 'pending',
+    locations: [],
+    content: [],
+    command: 'make test',
+  },
+  { kind: 'toolCallUpdate', toolCallId: 'call-4', status: 'inProgress', command: 'make test' },
   { kind: 'usage', used: 5120, size: 200000, cost: { amount: 0, currency: 'USD' } },
   { kind: 'stderr', text: 'warning: telemetry disabled\n[truncated: 1048576 more bytes]' },
 ];
@@ -188,6 +204,221 @@ const ITEM: InboxItem = {
   paths: [WT],
   options: OPTIONS,
 };
+
+const REPO = '/home/user/project';
+const WS = '/home/user/.local/share/forge/worktrees/3f2a9c1e/fix-login-01938c10';
+const PROJECT: Project = {
+  path: REPO,
+  name: 'project',
+  addedAt: 1765190600000,
+  defaultBase: 'origin/main',
+};
+const MAIN_WT: WorktreeEntry = {
+  project: REPO,
+  path: REPO,
+  branch: 'main',
+  head: '4b825dc',
+  isMain: true,
+  managed: false,
+  state: 'ready',
+};
+const READY_WT: WorktreeEntry = {
+  project: REPO,
+  path: WS,
+  branch: 'forge/fix-login-01938c10',
+  head: '9f3e2a1',
+  isMain: false,
+  managed: true,
+  baseRef: 'origin/main',
+  state: 'ready',
+};
+const CREATING_WT: WorktreeEntry = {
+  project: REPO,
+  path: WS,
+  branch: 'forge/fix-login-01938c10',
+  isMain: false,
+  managed: true,
+  baseRef: 'origin/main',
+  state: 'creating',
+  opId: '01938c10-0a1b-7c2d-8e3f-4a5b6c7d8e9f',
+};
+const FAILED_WT: WorktreeEntry = {
+  project: REPO,
+  path: WS,
+  branch: 'forge/fix-login-01938c10',
+  isMain: false,
+  managed: true,
+  baseRef: 'origin/main',
+  state: 'failed',
+  error: "git worktree add failed: fatal: a branch named 'forge/fix-login-01938c10' already exists",
+};
+
+const RID = '01938d00-1a2b-7c3d-8e4f-5a6b7c8d9e01';
+const RID2 = '01938d10-2b3c-7d4e-9f50-6b7c8d9e0f12';
+const AID4 = '01938d10-5e6f-7071-8283-9e0f1a2b3c45';
+const FWT = '/home/user/.local/share/forge/worktrees/3f2a9c1e/fork-demo-01938d10';
+const BASE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+const RT = 1765190500200.5;
+const WTI: WorktreeInfo = { path: WT, branch: 'forge/demo-01938b00', repo: REPO };
+const FWTI: WorktreeInfo = { path: FWT, branch: 'forge/fork-demo-01938d10', repo: REPO };
+const RUN: RunInfo = {
+  id: RID,
+  agentId: AID,
+  agentName: 'Demo agent',
+  harnessId: 'demo',
+  harnessKind: 'demo',
+  dir: WT,
+  worktree: WTI,
+  baseCommit: BASE,
+  startedAt: RT,
+  status: 'active',
+  stepCount: 9,
+  headSeq: 9,
+};
+const FORK_RUN: RunInfo = {
+  id: RID2,
+  agentId: AID4,
+  agentName: 'Demo fork',
+  harnessId: 'demo-alt',
+  harnessKind: 'demo',
+  dir: FWT,
+  worktree: FWTI,
+  baseCommit: BASE,
+  startedAt: RT + 60000,
+  endedAt: RT + 90000,
+  status: 'ended',
+  stepCount: 1,
+  headSeq: 1,
+  forkedFrom: { runId: RID, seq: 4 },
+};
+const STEP_TOOL: StepInfo = {
+  seq: 4,
+  at: RT + 4000,
+  endAt: RT + 4350.25,
+  kind: 'toolCall',
+  turn: 1,
+  title: 'Write DEMO.md',
+  detail: {
+    type: 'toolCall',
+    toolCallId: 'call-2',
+    toolKind: 'edit',
+    status: 'completed',
+    reasoning: 'The README describes the layout.',
+  },
+  snapshot: {
+    state: 'taken',
+    commit: '3c9d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d',
+    tree: '4d0e6f8a0b2c4d6e8f0a2b4c6d8e0f2a4b6c8d0e',
+    files: 1,
+    insertions: 3,
+    deletions: 0,
+  },
+  paths: ['DEMO.md'],
+  attribution: 'exact',
+  promptSeq: 2,
+};
+const STEP_FILE: StepInfo = {
+  seq: 7,
+  at: RT + 7000,
+  kind: 'fileChange',
+  turn: 1,
+  title: 'Edited 2 files',
+  detail: { type: 'fileChange', excerpt: 'Updated README.md\nUpdated docs/usage.md' },
+  snapshot: { state: 'pending', files: 0, insertions: 0, deletions: 0 },
+  paths: ['README.md', 'docs/usage.md'],
+  promptSeq: 2,
+};
+const STEPS: StepInfo[] = [
+  {
+    seq: 1,
+    at: RT,
+    kind: 'baseline',
+    turn: 0,
+    title: 'Baseline',
+    detail: { type: 'baseline' },
+    snapshot: {
+      state: 'taken',
+      commit: '1f7a3c5e9b2d4f6a8c0e1b3d5f7a9c1e3b5d7f9a',
+      tree: '2a8b4c6d8e0f1a3b5c7d9e1f3a5b7c9d1e3f5a7b',
+      files: 12,
+      insertions: 340,
+      deletions: 0,
+      skippedPaths: ['assets/demo.mp4'],
+      reason: 'file over 8 MiB',
+    },
+    paths: [],
+    attribution: 'exact',
+  },
+  {
+    seq: 2,
+    at: RT + 2000,
+    kind: 'message',
+    turn: 1,
+    title: 'Write DEMO.md',
+    detail: { type: 'message', role: 'user', text: 'Write DEMO.md' },
+    paths: [],
+  },
+  {
+    seq: 3,
+    at: RT + 3000,
+    kind: 'plan',
+    turn: 1,
+    title: 'Plan: 2 entries',
+    detail: {
+      type: 'plan',
+      entries: [
+        { content: 'Write DEMO.md', priority: 'high', status: 'inProgress' },
+        { content: 'Run the tests', priority: 'medium', status: 'pending' },
+      ],
+    },
+    paths: [],
+    promptSeq: 2,
+  },
+  STEP_TOOL,
+  {
+    seq: 5,
+    at: RT + 5000,
+    kind: 'permission',
+    turn: 1,
+    title: 'Run make test',
+    detail: {
+      type: 'permission',
+      inboxItemId: IID,
+      request: 'Run make test',
+      outcome: { kind: 'decision', decision: 'allowOnce' },
+      by: 'user',
+    },
+    paths: [],
+    promptSeq: 2,
+  },
+  {
+    seq: 6,
+    at: RT + 5100,
+    endAt: RT + 6900,
+    kind: 'command',
+    turn: 1,
+    title: 'make test',
+    detail: { type: 'command', command: 'make test', cwd: WT, exitCode: 2, source: 'acp' },
+    snapshot: { state: 'unchanged', files: 0, insertions: 0, deletions: 0 },
+    paths: [],
+    attribution: 'exact',
+    promptSeq: 2,
+  },
+  STEP_FILE,
+  {
+    seq: 8,
+    at: RT + 8000,
+    kind: 'policyDecision',
+    turn: 1,
+    title: 'Denied network access to example.com',
+    detail: { type: 'policyDecision', rule: 'network.allow', outcome: 'deny' },
+    paths: [],
+    promptSeq: 2,
+    truncated: true,
+  },
+];
+const SAFETY = '5e1f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f';
+const TOKEN = '9d3c1e5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e';
 
 function pair<M extends MethodName>(
   id: number | string,
@@ -236,6 +467,7 @@ const methods: { [M in MethodName]: Pair<M> } = {
       size: { cols: 80, rows: 24 },
       state: { kind: 'exited', code: 0 },
       createdAtMs: 1765190300000,
+      workspace: '/home/user/project',
     },
     {
       id: '01938a6f-0000-7000-8000-000000000003',
@@ -304,7 +536,7 @@ const methods: { [M in MethodName]: Pair<M> } = {
     STARTING,
   ),
   'agent.list': pair(15, 'agent.list', {}, [
-    WORKING,
+    { ...WORKING, runId: RID },
     {
       id: AID2,
       name: 'claude',
@@ -314,6 +546,7 @@ const methods: { [M in MethodName]: Pair<M> } = {
       sessionId: SID,
       capabilities: PTY_CAPS,
       createdAt: 1765190400000,
+      workspace: '/home/user/project',
     },
     {
       id: AID3,
@@ -329,8 +562,8 @@ const methods: { [M in MethodName]: Pair<M> } = {
   'agent.get': pair(
     16,
     'agent.get',
-    { id: AID, sinceSeq: 2, limit: 11 },
-    { info: WORKING, updates: RECORDS, more: true, nextSeq: 13 },
+    { id: AID, sinceSeq: 2, limit: 13 },
+    { info: WORKING, updates: RECORDS, more: true, nextSeq: 15 },
   ),
   'agent.prompt': pair(17, 'agent.prompt', { id: AID, text: 'Now run the tests' }, null),
   'agent.cancel': pair(18, 'agent.cancel', { id: AID }, null),
@@ -362,6 +595,295 @@ const methods: { [M in MethodName]: Pair<M> } = {
     },
   ]),
   'inbox.respond': pair(22, 'inbox.respond', { itemId: IID, decision: 'allowAlways' }, null),
+  'workspace.detect': pair(
+    40,
+    'workspace.detect',
+    { path: `${REPO}/src` },
+    {
+      path: `${REPO}/src`,
+      isRepo: true,
+      root: REPO,
+      mainWorktree: REPO,
+      branch: 'main',
+      project: REPO,
+    },
+  ),
+  'workspace.projects.list': pair(41, 'workspace.projects.list', {}, [
+    PROJECT,
+    { path: '/home/user/other', name: 'other', addedAt: 1765190700000 },
+  ]),
+  'workspace.projects.add': pair(42, 'workspace.projects.add', { path: `${REPO}/src` }, PROJECT),
+  'workspace.projects.remove': pair(
+    43,
+    'workspace.projects.remove',
+    { path: '/home/user/other' },
+    null,
+  ),
+  'workspace.worktrees.list': pair(
+    44,
+    'workspace.worktrees.list',
+    { project: REPO, status: true },
+    [
+      { ...MAIN_WT, changedFiles: 0 },
+      { ...READY_WT, changedFiles: 3 },
+      {
+        project: REPO,
+        path: '/home/user/project-hotfix',
+        head: 'c0ffee1',
+        isMain: false,
+        managed: false,
+        state: 'ready',
+        locked: true,
+        prunable: true,
+      },
+    ],
+  ),
+  'workspace.worktrees.create': pair(
+    45,
+    'workspace.worktrees.create',
+    { project: REPO, name: 'Fix login', base: 'origin/main' },
+    CREATING_WT,
+  ),
+  'workspace.worktrees.remove': pair(
+    46,
+    'workspace.worktrees.remove',
+    { path: WS, force: true, deleteBranch: true },
+    null,
+  ),
+  'workspace.diff': pair(
+    47,
+    'workspace.diff',
+    {
+      worktree: WS,
+      base: 'origin/main',
+      paths: ['src/login.rs', 'assets/logo.png', 'NOTES.md', 'docs/old name.md'],
+    },
+    {
+      worktree: WS,
+      base: 'origin/main',
+      mergeBase: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
+      files: [
+        {
+          path: 'src/login.rs',
+          status: 'modified',
+          binary: false,
+          additions: 2,
+          deletions: 1,
+          hunks: [
+            {
+              oldStart: 10,
+              oldLines: 4,
+              newStart: 10,
+              newLines: 5,
+              header: '@@ -10,4 +10,5 @@ fn login(user: &str) {',
+              lines: [
+                { kind: 'context', text: '    let ok = check(user);', oldNo: 10, newNo: 10 },
+                { kind: 'del', text: '    if ok {', oldNo: 11 },
+                { kind: 'add', text: '    if ok && !locked(user) {', newNo: 11 },
+                { kind: 'add', text: '        audit(user);', newNo: 12 },
+                { kind: 'context', text: '        session(user)', oldNo: 12, newNo: 13 },
+                { kind: 'context', text: '    }', oldNo: 13, newNo: 14 },
+              ],
+            },
+          ],
+        },
+        { path: 'assets/logo.png', status: 'added', binary: true, additions: 0, deletions: 0 },
+        {
+          path: 'NOTES.md',
+          status: 'untracked',
+          binary: false,
+          additions: 1,
+          deletions: 0,
+          hunks: [
+            {
+              oldStart: 0,
+              oldLines: 0,
+              newStart: 1,
+              newLines: 1,
+              header: '@@ -0,0 +1 @@',
+              lines: [
+                { kind: 'add', text: 'todo: rate limit', newNo: 1 },
+                { kind: 'noNewline', text: '\\ No newline at end of file' },
+              ],
+            },
+          ],
+        },
+        {
+          path: 'docs/new name.md',
+          oldPath: 'docs/old name.md',
+          status: 'renamed',
+          binary: false,
+          additions: 120,
+          deletions: 3,
+          truncated: true,
+        },
+      ],
+      truncated: true,
+    },
+  ),
+  'recorder.runs': pair(60, 'recorder.runs', {}, [FORK_RUN, RUN]),
+  'recorder.steps': pair(
+    61,
+    'recorder.steps',
+    {
+      runId: RID,
+      since: 0,
+      limit: 8,
+      kinds: [
+        'baseline',
+        'message',
+        'plan',
+        'toolCall',
+        'command',
+        'fileChange',
+        'permission',
+        'policyDecision',
+      ],
+    },
+    { steps: STEPS, more: true },
+  ),
+  'recorder.step': pair(62, 'recorder.step', { runId: RID, seq: 4 }, STEP_TOOL),
+  'recorder.stepDiff': pair(
+    63,
+    'recorder.stepDiff',
+    { runId: RID, seq: 4, against: 'previous' },
+    {
+      files: [
+        {
+          path: 'DEMO.md',
+          status: 'added',
+          binary: false,
+          additions: 3,
+          deletions: 0,
+          hunks: [
+            {
+              oldStart: 0,
+              oldLines: 0,
+              newStart: 1,
+              newLines: 3,
+              header: '@@ -0,0 +1,3 @@',
+              lines: [
+                { kind: 'add', text: '# Demo', newNo: 1 },
+                { kind: 'add', text: '', newNo: 2 },
+                { kind: 'add', text: 'Written by the Demo agent.', newNo: 3 },
+              ],
+            },
+          ],
+        },
+      ],
+      truncated: true,
+    },
+  ),
+  'recorder.rewindPreview': pair(
+    64,
+    'recorder.rewindPreview',
+    { runId: RID, seq: 4 },
+    {
+      confirmToken: TOKEN,
+      files: [
+        { path: 'README.md', status: 'modified', binary: false, additions: 1, deletions: 4 },
+        { path: 'assets/logo.png', status: 'deleted', binary: true, additions: 0, deletions: 0 },
+        {
+          path: 'docs/old name.md',
+          oldPath: 'docs/usage.md',
+          status: 'renamed',
+          binary: false,
+          additions: 0,
+          deletions: 10,
+        },
+      ],
+      blockedBy: AID,
+    },
+  ),
+  'recorder.rewind': pair(
+    65,
+    'recorder.rewind',
+    { runId: RID, seq: 4, confirmToken: TOKEN },
+    { rewindSeq: 9, safetyCommit: SAFETY },
+  ),
+  'recorder.fork': pair(
+    66,
+    'recorder.fork',
+    {
+      runId: RID,
+      seq: 4,
+      harnessId: 'demo-alt',
+      name: 'Demo fork',
+      prompt: 'Try a different layout',
+      allowNpx: false,
+    },
+    {
+      agent: {
+        id: AID4,
+        name: 'Demo fork',
+        harnessId: 'demo-alt',
+        status: 'starting',
+        cwd: FWT,
+        worktree: FWTI,
+        capabilities: CAPS,
+        createdAt: RT + 60000,
+        workspace: FWT,
+        runId: RID2,
+      },
+      runId: RID2,
+      worktree: FWTI,
+      primerPath: `${FWT}/forge-fork-context.md`,
+    },
+  ),
+  'recorder.blame': pair(
+    67,
+    'recorder.blame',
+    { dir: FWT, path: 'forge-long/log.md' },
+    {
+      path: 'forge-long/log.md',
+      origins: [
+        {
+          type: 'step',
+          runId: RID,
+          seq: 4,
+          kind: 'toolCall',
+          title: 'Write DEMO.md',
+          agentId: AID,
+          agentName: 'Demo agent',
+          harnessId: 'demo',
+          at: RT + 4000,
+          prompt: 'Write DEMO.md',
+          reasoning: 'The README describes the layout.',
+        },
+        {
+          type: 'step',
+          runId: RID2,
+          seq: 1,
+          kind: 'baseline',
+          title: 'Baseline',
+          agentId: AID4,
+          agentName: 'Demo fork',
+          harnessId: 'demo-alt',
+          at: RT + 60000,
+        },
+        { type: 'base' },
+        { type: 'unrecorded' },
+      ],
+      ranges: [
+        { start: 1, end: 2, origin: 2 },
+        { start: 3, end: 8, origin: 0 },
+        { start: 9, end: 13, origin: 1 },
+        { start: 14, end: 14, origin: 3 },
+      ],
+    },
+  ),
+  'recorder.export': pair(
+    68,
+    'recorder.export',
+    { runId: RID, dest: '/home/user/exports' },
+    { path: `/home/user/exports/${RID}.forge-run.jsonl`, bytes: 48213 },
+  ),
+  'recorder.gc': pair(
+    69,
+    'recorder.gc',
+    { dryRun: true },
+    { runsPruned: 3, bytesBefore: 2254857830, bytesAfter: 1610612736 },
+  ),
 };
 
 function note(params: Event): EventNote {
@@ -406,6 +928,51 @@ const events: Record<string, EventNote> = {
     itemId: IID,
     outcome: { kind: 'decision', decision: 'allowOnce' },
     by: 'user',
+  }),
+  'event.projectAdded': note({ kind: 'projectAdded', project: PROJECT }),
+  'event.projectRemoved': note({ kind: 'projectRemoved', path: '/home/user/other' }),
+  'event.worktreeAdded': note({ kind: 'worktreeAdded', worktree: CREATING_WT }),
+  'event.worktreeUpdated': note({ kind: 'worktreeUpdated', worktree: FAILED_WT }),
+  'event.worktreeRemoved': note({ kind: 'worktreeRemoved', project: REPO, path: WS }),
+  'event.recorderRunChanged': note({ kind: 'recorderRunChanged', run: FORK_RUN }),
+  'event.recorderStepAdded': note({
+    kind: 'recorderStepAdded',
+    runId: RID,
+    step: {
+      seq: 9,
+      at: RT + 30000,
+      kind: 'rewind',
+      turn: 1,
+      title: 'Rewind to step 4',
+      detail: { type: 'rewind', toSeq: 4, safetyCommit: SAFETY },
+      snapshot: {
+        state: 'taken',
+        commit: '6f2a8b0c2d4e6f8a0b2c4d6e8f0a2b4c6d8e0f2a',
+        tree: '4d0e6f8a0b2c4d6e8f0a2b4c6d8e0f2a4b6c8d0e',
+        files: 2,
+        insertions: 0,
+        deletions: 14,
+      },
+      paths: ['README.md', 'docs/usage.md'],
+      attribution: 'exact',
+    },
+  }),
+  'event.recorderStepUpdated': note({
+    kind: 'recorderStepUpdated',
+    runId: RID,
+    step: {
+      ...STEP_FILE,
+      snapshot: {
+        state: 'taken',
+        commit: '7a3b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b',
+        tree: '8b4c0d2e4f6a8b0c2d4e6f8a0b2c4d6e8f0a2b4c',
+        files: 2,
+        insertions: 9,
+        deletions: 5,
+      },
+      attribution: 'merged',
+      coveredSeqs: [7, 8],
+    },
   }),
 };
 
@@ -457,9 +1024,63 @@ const errors: Record<string, RpcFailure> = {
       } satisfies HarnessUnavailableData,
     },
   },
+  'error.projectNotFound': {
+    jsonrpc: '2.0',
+    id: 44,
+    error: { code: ErrorCode.ProjectNotFound, message: 'no project /home/user/gone' },
+  },
+  'error.worktreeNotFound': {
+    jsonrpc: '2.0',
+    id: 47,
+    error: { code: ErrorCode.WorktreeNotFound, message: 'no worktree /home/user/gone-wt' },
+  },
+  'error.worktreeBusy': {
+    jsonrpc: '2.0',
+    id: 46,
+    error: {
+      code: ErrorCode.WorktreeBusy,
+      message: `worktree ${WS} has 1 live agent and 2 sessions; retry with force`,
+    },
+  },
+  'error.notARepository': {
+    jsonrpc: '2.0',
+    id: 42,
+    error: {
+      code: ErrorCode.NotARepository,
+      message: '/home/user/Downloads is not inside a git repository',
+    },
+  },
+  'error.runNotFound': {
+    jsonrpc: '2.0',
+    id: 61,
+    error: { code: ErrorCode.RunNotFound, message: 'no run 01938d00-0000-7000-8000-000000000000' },
+  },
+  'error.stepNotFound': {
+    jsonrpc: '2.0',
+    id: 62,
+    error: { code: ErrorCode.StepNotFound, message: `run ${RID} has no step 42` },
+  },
+  'error.snapshotUnavailable': {
+    jsonrpc: '2.0',
+    id: 63,
+    error: { code: ErrorCode.SnapshotUnavailable, message: 'step 3 has no snapshot' },
+  },
+  'error.rewindConflict': {
+    jsonrpc: '2.0',
+    id: 65,
+    error: {
+      code: ErrorCode.RewindConflict,
+      message: 'the work tree changed since the preview; preview again',
+    },
+  },
+  'error.recorderError': {
+    jsonrpc: '2.0',
+    id: 67,
+    error: { code: ErrorCode.RecorderError, message: 'recorder disabled: git not found on PATH' },
+  },
 };
 
-const extraRequests: Record<string, Req<'agent.create'>> = {
+const extraRequests: Record<string, Req<'agent.create'> | Req<'session.create'>> = {
   'agent.create.custom.request': {
     jsonrpc: '2.0',
     id: 26,
@@ -469,6 +1090,12 @@ const extraRequests: Record<string, Req<'agent.create'>> = {
       location: { kind: 'dir', path: '/home/user/project' },
       command: ['my-agent', '--acp'],
     },
+  },
+  'session.create.workspace.request': {
+    jsonrpc: '2.0',
+    id: 48,
+    method: 'session.create',
+    params: { size: SIZE, workspace: WS },
   },
 };
 

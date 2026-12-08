@@ -53,7 +53,7 @@ describe('DaemonClient', () => {
       client: { name: 'test', version: '0' },
       token: 'secret',
     });
-    expect(t?.requests[1]?.params).toEqual({ topics: ['sessions', 'agents', 'inbox'] });
+    expect(t?.requests[1]?.params).toEqual({ topics: ['sessions', 'agents', 'inbox', 'workspace', 'recorder'] });
     expect(client.state).toEqual({ status: 'ready', daemonVersion: '9.9.9', epoch: 1 });
     expect(states.map((s) => s.status)).toEqual(['connecting', 'ready']);
     client.stop();

@@ -34,7 +34,7 @@ export function AgentTerminal({
 
   return (
     <div
-      className="relative min-h-0 flex-1 overflow-hidden bg-term"
+      className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-term"
       data-testid="agent-terminal"
       data-session-id={sessionId}
     >

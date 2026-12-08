@@ -2,6 +2,7 @@
 import type { AgentId } from "./AgentId";
 import type { AgentStatus } from "./AgentStatus";
 import type { Capabilities } from "./Capabilities";
+import type { RunId } from "./RunId";
 import type { SessionId } from "./SessionId";
 import type { WorktreeInfo } from "./WorktreeInfo";
 
@@ -52,4 +53,15 @@ createdAt: number,
 /**
  * Last error message, if any.
  */
-lastError?: string, };
+lastError?: string, 
+/**
+ * Workspace (canonical worktree path) it is grouped under: its
+ * worktree, or the git top level of its directory. Absent outside a
+ * repository. Unlike `worktree`, this does not mean the agent owns it.
+ */
+workspace?: string, 
+/**
+ * Flight recorder run recording this agent; absent when the recorder
+ * is disabled or the run has not started yet.
+ */
+runId?: RunId, };

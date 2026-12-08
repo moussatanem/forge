@@ -32,4 +32,8 @@ locations?: Array<ToolCallLocation>,
 /**
  * Replacement content.
  */
-content?: Array<ToolContent>, };
+content?: Array<ToolContent>, 
+/**
+ * Command line, for `execute` tool calls when the harness exposes it.
+ */
+command?: string, };

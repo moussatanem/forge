@@ -14,9 +14,6 @@ export type PaneStatus =
   /** `op`: what failed; a failed `reattach` is retried automatically, a failed `start` is not. */
   | { readonly kind: 'error'; readonly op: 'start' | 'reattach'; readonly message: string };
 
-/** Main area shown next to the activity bar. */
-export type View = 'terminals' | 'agents' | 'inbox';
-
 interface AppStore {
   readonly connection: ConnectionState;
   /** Daemon sessions by id, mirrored from `session.list` and session events. */
@@ -27,7 +24,10 @@ interface AppStore {
   /** App-level problem shown in the status bar until it is resolved (e.g. layout not saved). */
   readonly notice: string | null;
   readonly paletteOpen: boolean;
-  readonly view: View;
+  /** Inbox slide-over (from the right) is open. */
+  readonly inboxOpen: boolean;
+  /** Control room overlay is open. */
+  readonly controlRoomOpen: boolean;
   setConnection(c: ConnectionState): void;
   setSessions(list: readonly SessionInfo[]): void;
   applyEvent(e: DaemonEvent): void;
@@ -35,7 +35,8 @@ interface AppStore {
   setPaneNotice(paneId: string, text: string | null): void;
   setNotice(text: string | null): void;
   setPaletteOpen(open: boolean): void;
-  setView(view: View): void;
+  setInboxOpen(open: boolean): void;
+  setControlRoomOpen(open: boolean): void;
 }
 
 export const useApp = create<AppStore>()((set) => ({
@@ -45,7 +46,8 @@ export const useApp = create<AppStore>()((set) => ({
   paneNotice: {},
   notice: null,
   paletteOpen: false,
-  view: 'terminals',
+  inboxOpen: false,
+  controlRoomOpen: false,
   setConnection: (connection) => {
     set({ connection });
   },
@@ -81,8 +83,11 @@ export const useApp = create<AppStore>()((set) => ({
   setPaletteOpen: (paletteOpen) => {
     set({ paletteOpen });
   },
-  setView: (view) => {
-    set({ view });
+  setInboxOpen: (inboxOpen) => {
+    set({ inboxOpen });
+  },
+  setControlRoomOpen: (controlRoomOpen) => {
+    set({ controlRoomOpen });
   },
 }));
 
@@ -126,6 +131,16 @@ export function applySessionEvent(
     case 'inboxItemAdded':
     case 'inboxItemResolved':
       // Folded by store/agents.ts.
+      return sessions;
+    case 'projectAdded':
+    case 'projectRemoved':
+    case 'worktreeAdded':
+    case 'worktreeRemoved':
+    case 'worktreeUpdated':
+    case 'recorderRunChanged':
+    case 'recorderStepAdded':
+    case 'recorderStepUpdated':
+      // Folded by the workspace store (sidebar).
       return sessions;
     case 'resync':
       // Reloaded with `session.list` by sync.ts.

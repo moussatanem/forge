@@ -7,9 +7,26 @@ import {
   resyncAgentTopics,
 } from './agents/controller';
 import { call } from './daemon';
+import { handleRecorderEvent, resyncRecorder } from './store/recorder';
 import { saveErrorNotice } from './format';
-import { addTab, parseLayout, reconcileSessions, serializeLayout } from './layout/tree';
+import { addTab } from './layout/tree';
+import {
+  activeLayout,
+  EMPTY_WORKSPACES,
+  parseStoredLayout,
+  reconcileAllSessions,
+  serializeWorkspaces,
+  SHELLS,
+  switchWorkspace,
+  updateWorkspace,
+} from './layout/workspaces';
 import { userSessionIds, useApp } from './store/app';
+import {
+  handleWorkspaceEvent,
+  refreshWorkspace,
+  resyncWorkspaceTopics,
+  startWorkspaceSync,
+} from './sidebar/controller';
 import { useLayout } from './store/layout';
 import { reconcilePaneSessions, routeEvent, syncPanes } from './terminal/registry';
 
@@ -23,10 +40,10 @@ function scheduleSave(): void {
   if (saveTimer !== null) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    const { layout, restored } = useLayout.getState();
+    const { workspaces, restored } = useLayout.getState();
     if (!restored || useApp.getState().connection.status !== 'ready') return;
     // Round-trip through JSON: plain data only, typed as the protocol's JsonValue.
-    const value = JSON.parse(JSON.stringify(serializeLayout(layout))) as JsonValue;
+    const value = JSON.parse(JSON.stringify(serializeWorkspaces(workspaces))) as JsonValue;
     call('ui.state.set', { key: LAYOUT_KEY, value }).then(
       () => {
         useApp.getState().setNotice(null);
@@ -45,16 +62,27 @@ async function onReady(conn: ConnectionState): Promise<void> {
   refreshAgents().catch((err: unknown) => {
     console.error('agent sync failed', err);
   });
+  refreshWorkspace().catch((err: unknown) => {
+    console.error('workspace sync failed', err);
+  });
+  resyncRecorder().catch((err: unknown) => {
+    console.error('recorder sync failed', err);
+  });
   const list = await call('session.list', {});
   useApp.getState().setSessions(list);
   const layout = useLayout.getState();
   if (!layout.restored) {
     const stored = await call('ui.state.get', { key: LAYOUT_KEY }).catch(() => null);
-    const parsed = parseLayout(stored);
+    // Version 1 layouts migrate into the `shells` workspace.
+    const parsed = parseStoredLayout(stored);
     // Agent-owned sessions never come back as plain panes (a stale layout may name one).
     const live = userSessionIds(list);
-    let next = parsed === null ? { tabs: [], activeTabId: null } : reconcileSessions(parsed, live);
-    if (next.tabs.length === 0) next = addTab(next);
+    let next = reconcileAllSessions(parsed ?? EMPTY_WORKSPACES, live);
+    // Never restore into an empty workspace: fall back to `shells`, with at least one tab.
+    if (activeLayout(next).tabs.length === 0) {
+      next = switchWorkspace(next, SHELLS);
+      next = updateWorkspace(next, SHELLS, (l) => (l.tabs.length === 0 ? addTab(l) : l));
+    }
     layout.restore(next);
   }
   // Changes made while disconnected were not saved.
@@ -69,7 +97,11 @@ async function onReady(conn: ConnectionState): Promise<void> {
  * are reloaded by the agents controller.
  */
 export async function resync(topics: readonly Topic[]): Promise<void> {
-  const jobs: Promise<void>[] = [resyncAgentTopics(topics)];
+  const jobs: Promise<void>[] = [
+    resyncAgentTopics(topics),
+    resyncWorkspaceTopics(topics),
+    resyncRecorder(topics),
+  ];
   if (topics.includes('sessions')) {
     const known = new Set(Object.keys(useApp.getState().sessions));
     jobs.push(
@@ -94,6 +126,7 @@ export async function resync(topics: readonly Topic[]): Promise<void> {
  */
 export function startDaemonSync(bridge = window.forge): void {
   configureAgents({ bridge, now: () => Date.now(), isFocused: () => document.hasFocus() });
+  startWorkspaceSync(bridge);
   let readyEpoch = -1;
   bridge.onConnection((conn) => {
     useApp.getState().setConnection(conn);
@@ -119,9 +152,11 @@ export function startDaemonSync(bridge = window.forge): void {
     useApp.getState().applyEvent(e);
     routeEvent(e);
     handleAgentEvent(e);
+    handleWorkspaceEvent(e);
+    handleRecorderEvent(e);
   });
 
   useLayout.subscribe((s, prev) => {
-    if (s.restored && s.layout !== prev.layout) scheduleSave();
+    if (s.restored && s.workspaces !== prev.workspaces) scheduleSave();
   });
 }

@@ -15,8 +15,13 @@ import {
 } from './layout/tree';
 import { useAgents } from './store/agents';
 import { useApp } from './store/app';
+import { worktreePathOf } from './layout/workspaces';
 import { useLayout } from './store/layout';
-import { disposePaneTerminal, findPaneTerminal } from './terminal/registry';
+import { usePrefs } from './store/prefs';
+import { useWorkspace } from './store/workspace';
+import { disposePaneTerminal, findAgentTerminal, findPaneTerminal } from './terminal/registry';
+import { openComposer } from './composer/open';
+import { useJump } from './palette/jump-state';
 
 /** Applies a layout change that removes panes, then closes their sessions. Never leaves zero tabs. */
 function removing(fn: (l: LayoutState) => { state: LayoutState; closed: PaneNode[] }): void {
@@ -31,10 +36,29 @@ function removing(fn: (l: LayoutState) => { state: LayoutState; closed: PaneNode
 
 /** Agent of the focused pane, while the terminals area shows and that pane is an agent pane. */
 function focusedAgentId(): string | null {
-  if (useApp.getState().view !== 'terminals') return null;
+  const app = useApp.getState();
+  if (app.controlRoomOpen) return null;
   const tab = activeTab(useLayout.getState().layout);
   const pane = tab === null ? null : findPane(tab.root, tab.focusedPaneId);
   return pane?.kind === 'agent' ? pane.agentId : null;
+}
+
+/** Returns keyboard focus to the active tab's focused pane (after using the sidebar). */
+export function focusActivePane(): void {
+  const tab = activeTab(useLayout.getState().layout);
+  if (tab === null) return;
+  (findPaneTerminal(tab.focusedPaneId) ?? findAgentTerminal(tab.focusedPaneId))?.focus();
+}
+
+/** Opens the sidebar if needed and focuses its active row (or its filter box). */
+export function focusSidebar(): void {
+  useWorkspace.getState().setSidebarOpen(true);
+  requestAnimationFrame(() => {
+    const el =
+      document.querySelector<HTMLElement>('[data-sidebar-row][data-active="true"]') ??
+      document.querySelector<HTMLElement>('[data-sidebar-focus]');
+    el?.focus();
+  });
 }
 
 /** Runs a command from the keymap (shortcut or palette). */
@@ -82,17 +106,38 @@ export function runCommand(id: CommandId): void {
       if (tab !== null) findPaneTerminal(tab.focusedPaneId)?.retry();
       return;
     }
-    case 'view.terminals':
-      app.setView('terminals');
+    // The jump palette and diff tabs land in later tasks.
+    case 'sidebar.focus':
+      focusSidebar();
       return;
-    case 'view.agents':
-      app.setView('agents');
+    case 'view.controlRoom':
+      app.setControlRoomOpen(!app.controlRoomOpen);
       return;
-    case 'view.inbox':
-      app.setView('inbox');
+    case 'inbox.toggle':
+      app.setInboxOpen(!app.inboxOpen);
       return;
-    case 'agent.new':
-      useAgents.getState().setNewAgentOpen(true);
+    case 'sidebar.toggle': {
+      const open = !useWorkspace.getState().sidebarOpen;
+      useWorkspace.getState().setSidebarOpen(open);
+      if (!open && document.activeElement?.closest('[data-testid="sidebar"]') != null) {
+        focusActivePane();
+      }
+      return;
+    }
+    case 'jump.open':
+      useJump.getState().setOpen(!useJump.getState().open);
+      return;
+    case 'worktree.diff': {
+      const key = useLayout.getState().workspaces.active;
+      const path = worktreePathOf(key);
+      if (path !== null) useLayout.getState().openTab(key, { kind: 'diff', worktreePath: path });
+      return;
+    }
+    case 'worktree.compose':
+      openComposer();
+      return;
+    case 'keys.terminalFirst':
+      usePrefs.getState().setTerminalFirst(!usePrefs.getState().terminalFirst);
       return;
     case 'agent.interrupt': {
       const agentId = focusedAgentId();

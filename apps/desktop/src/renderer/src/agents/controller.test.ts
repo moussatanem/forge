@@ -81,7 +81,7 @@ function defaultHandler(method: MethodName, params: unknown): unknown {
 beforeEach(() => {
   useAgents.setState({ ...EMPTY_AGENTS, responding: {}, respondError: {}, inboxSelected: null });
   useLayout.setState({ layout: EMPTY_LAYOUT, restored: true });
-  useApp.setState({ view: 'agents' });
+  useApp.setState({ controlRoomOpen: false, inboxOpen: false });
   focused = true;
   handler = defaultHandler;
   bridge = new FakeBridge((m, p) => handler(m, p));
@@ -247,7 +247,7 @@ describe('agents controller', () => {
   it('inbox shortcuts only target items while the inbox shows', async () => {
     await refreshAgents();
     expect(inboxTarget()).toBeNull();
-    useApp.setState({ view: 'inbox' });
+    useApp.setState({ inboxOpen: true });
     expect(inboxTarget()?.agentId).toBe(WORKTREE_AGENT.id);
   });
 
@@ -259,7 +259,7 @@ describe('agents controller', () => {
     });
     expect(useAgents.getState().agents[id]?.name).toBe('Demo agent');
     showAgent(id);
-    expect(useApp.getState().view).toBe('terminals');
+    expect(useApp.getState().inboxOpen).toBe(false);
     expect(findAgentPane(useLayout.getState().layout, id)).not.toBeNull();
     // Opening again focuses the same pane instead of adding a tab.
     showAgent(id);
@@ -378,6 +378,6 @@ describe('agents controller', () => {
     showAgent('pty-agent', 'tab', 'terminal');
     expect(useAgents.getState().agentView['pty-agent']).toBe('terminal');
     expect(findAgentPane(useLayout.getState().layout, 'pty-agent')).not.toBeNull();
-    expect(useApp.getState().view).toBe('terminals');
+    expect(useApp.getState().inboxOpen).toBe(false);
   });
 });

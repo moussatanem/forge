@@ -21,6 +21,8 @@ export interface PaneHooks {
   /** True for key events that trigger an app command; those never reach the shell. */
   isAppShortcut(e: KeyboardEvent): boolean;
   sessionInfo(sessionId: string): SessionInfo | undefined;
+  /** Worktree path of the workspace this pane lives in; undefined in `shells`. */
+  workspaceOf?(paneId: string): string | undefined;
 }
 
 const RESIZE_DEBOUNCE_MS = 60;
@@ -360,7 +362,11 @@ export class PaneTerminal {
         }
       }
       this.hooks.onStatus(this.paneId, { kind: 'starting' });
-      const info = await call('session.create', { size: this.size });
+      const workspace = this.hooks.workspaceOf?.(this.paneId);
+      const info = await call(
+        'session.create',
+        workspace === undefined ? { size: this.size } : { size: this.size, workspace },
+      );
       if (this.disposed) {
         call('session.close', { id: info.id, force: true }).catch(ignore);
         return;

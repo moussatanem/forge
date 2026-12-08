@@ -7,6 +7,8 @@ import type {
   Capabilities,
   HarnessInfo,
   InboxItem,
+  Project,
+  WorktreeEntry,
 } from '@forge/protocol';
 
 export const T0 = 1765190500000;
@@ -273,3 +275,39 @@ export const HARNESSES: readonly HarnessInfo[] = [
     installHint: 'pipx install aider-chat',
   },
 ];
+
+// ---------------------------------------------------------------------------------------------
+// Projects and worktrees (sidebar)
+
+export const PROJECT_PATH = '/home/user/forge-demo';
+
+export const PROJECT: Project = {
+  path: PROJECT_PATH,
+  name: 'forge-demo',
+  addedAt: T0,
+  defaultBase: 'origin/main',
+};
+
+export const MAIN_WORKTREE: WorktreeEntry = {
+  project: PROJECT_PATH,
+  path: PROJECT_PATH,
+  branch: 'main',
+  head: '1a2b3c4',
+  isMain: true,
+  managed: false,
+  state: 'ready',
+};
+
+export const FEATURE_WORKTREE: WorktreeEntry = {
+  project: PROJECT_PATH,
+  path: '/home/user/.local/share/forge/worktrees/3f2a9c1e/parser-9d8c7b6a',
+  branch: 'forge/parser-9d8c7b6a',
+  head: '5e6f7a8',
+  isMain: false,
+  managed: true,
+  baseRef: 'origin/main',
+  state: 'ready',
+  changedFiles: 3,
+};
+
+export const WORKTREES: readonly WorktreeEntry[] = [MAIN_WORKTREE, FEATURE_WORKTREE];

@@ -53,7 +53,7 @@ const { configureAgents, openTranscript, refreshAgents } = await import('./contr
 const { ControlRoom } = await import('./ControlRoom');
 const { AgentPane } = await import('./AgentPane');
 const { InboxView } = await import('../inbox/InboxView');
-const { ActivityBar } = await import('../chrome/ActivityBar');
+const { StatusBar } = await import('../chrome/StatusBar');
 const { RemoveAgentForm } = await import('./RemoveAgentDialog');
 
 function count(html: string, needle: string): number {
@@ -62,7 +62,11 @@ function count(html: string, needle: string): number {
 
 beforeEach(async () => {
   useAgents.setState({ ...EMPTY_AGENTS, harnesses: HARNESSES });
-  useApp.setState({ view: 'agents', connection: { status: 'ready', epoch: 1 } });
+  useApp.setState({
+    controlRoomOpen: false,
+    inboxOpen: false,
+    connection: { status: 'ready', epoch: 1 },
+  });
   const bridge = new FakeBridge((method) => {
     if (method === 'agent.list') return AGENTS;
     if (method === 'inbox.list') return INBOX;
@@ -125,9 +129,9 @@ describe('views', () => {
     expect(html).toContain('src/parser/lexer.rs');
   });
 
-  it('activity bar badges pending inbox items', () => {
-    const html = renderToStaticMarkup(<ActivityBar />);
-    expect(html).toMatch(/data-testid="inbox-badge"[^>]*>3</);
+  it('status bar shows the pending inbox count', () => {
+    const html = renderToStaticMarkup(<StatusBar />);
+    expect(html).toMatch(/data-testid="inbox-button"[^>]*>Inbox (?:<!-- -->)?3</);
   });
 
   it('a terminal agent pane opens on its live terminal, with the estimated-status hint', async () => {

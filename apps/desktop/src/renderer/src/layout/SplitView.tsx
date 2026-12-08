@@ -1,8 +1,17 @@
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { useLayout } from '../store/layout';
 import { AgentPane } from '../agents/AgentPane';
+import { WorktreeDiffView } from '../diff/WorktreeDiffView';
 import { TerminalView } from '../terminal/TerminalView';
-import { setRatio, updateTabRoot, type LayoutNode } from './tree';
+import { PaneDropZones } from './PaneDropZones';
+import {
+  isAgentPane,
+  isDiffPane,
+  setRatio,
+  updateTabRoot,
+  type LayoutNode,
+  type PaneNode,
+} from './tree';
 
 interface Props {
   readonly tabId: string;
@@ -11,9 +20,16 @@ interface Props {
   readonly multi: boolean;
 }
 
-/** Renders a split tree: panes are terminals or agent details, splits are resizable two-panel groups. */
-export function SplitView({ tabId, node, focusedPaneId, multi }: Props): React.JSX.Element {
-  if (node.type === 'pane' && node.kind === 'agent') {
+function PaneBody({
+  node,
+  focusedPaneId,
+  multi,
+}: {
+  node: PaneNode;
+  focusedPaneId: string;
+  multi: boolean;
+}): React.JSX.Element {
+  if (isAgentPane(node)) {
     return (
       <AgentPane
         paneId={node.id}
@@ -23,14 +39,34 @@ export function SplitView({ tabId, node, focusedPaneId, multi }: Props): React.J
       />
     );
   }
+  if (isDiffPane(node)) {
+    return (
+      <div className="h-full w-full" data-pane-id={node.id}>
+        <WorktreeDiffView
+          worktreePath={node.worktreePath}
+          {...(node.base !== undefined && { base: node.base })}
+        />
+      </div>
+    );
+  }
+  return (
+    <TerminalView
+      paneId={node.id}
+      sessionId={node.sessionId}
+      focused={node.id === focusedPaneId}
+      showFocus={multi}
+    />
+  );
+}
+
+/** Renders a split tree: panes are terminals or agent details, splits are resizable two-panel groups. */
+export function SplitView({ tabId, node, focusedPaneId, multi }: Props): React.JSX.Element {
   if (node.type === 'pane') {
     return (
-      <TerminalView
-        paneId={node.id}
-        sessionId={node.sessionId}
-        focused={node.id === focusedPaneId}
-        showFocus={multi}
-      />
+      <div className="relative h-full w-full">
+        <PaneBody node={node} focusedPaneId={focusedPaneId} multi={multi} />
+        <PaneDropZones paneId={node.id} tabId={tabId} />
+      </div>
     );
   }
   const a = `${node.id}:a`;

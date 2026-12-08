@@ -8,6 +8,8 @@ import type { AgentInfo } from './AgentInfo';
 import type { AgentPromptParams } from './AgentPromptParams';
 import type { AgentRemoveParams } from './AgentRemoveParams';
 import type { AgentStopParams } from './AgentStopParams';
+import type { BlameResult } from './BlameResult';
+import type { GcReport } from './GcReport';
 import type { HarnessInfo } from './HarnessInfo';
 import type { HelloParams } from './HelloParams';
 import type { HelloResult } from './HelloResult';
@@ -15,6 +17,27 @@ import type { InboxItem } from './InboxItem';
 import type { InboxRespondParams } from './InboxRespondParams';
 import type { JsonValue } from './serde_json/JsonValue';
 import type { NoParams } from './NoParams';
+import type { Project } from './Project';
+import type { ProjectAddParams } from './ProjectAddParams';
+import type { ProjectRemoveParams } from './ProjectRemoveParams';
+import type { RecorderBlameParams } from './RecorderBlameParams';
+import type { RecorderDiffResult } from './RecorderDiffResult';
+import type { RecorderExportParams } from './RecorderExportParams';
+import type { RecorderExportResult } from './RecorderExportResult';
+import type { RecorderForkParams } from './RecorderForkParams';
+import type { RecorderForkResult } from './RecorderForkResult';
+import type { RecorderGcParams } from './RecorderGcParams';
+import type { RecorderRewindConfirmParams } from './RecorderRewindConfirmParams';
+import type { RecorderRewindParams } from './RecorderRewindParams';
+import type { RecorderRunsParams } from './RecorderRunsParams';
+import type { RecorderStepDiffParams } from './RecorderStepDiffParams';
+import type { RecorderStepParams } from './RecorderStepParams';
+import type { RecorderStepsParams } from './RecorderStepsParams';
+import type { RecorderStepsResult } from './RecorderStepsResult';
+import type { RepoDetection } from './RepoDetection';
+import type { RewindPreview } from './RewindPreview';
+import type { RewindResult } from './RewindResult';
+import type { RunInfo } from './RunInfo';
 import type { SessionAttachParams } from './SessionAttachParams';
 import type { SessionAttachResult } from './SessionAttachResult';
 import type { SessionCloseParams } from './SessionCloseParams';
@@ -23,10 +46,18 @@ import type { SessionDetachParams } from './SessionDetachParams';
 import type { SessionInfo } from './SessionInfo';
 import type { SessionResizeParams } from './SessionResizeParams';
 import type { SessionWriteParams } from './SessionWriteParams';
+import type { StepInfo } from './StepInfo';
 import type { SubscribeParams } from './SubscribeParams';
 import type { SubscribeResult } from './SubscribeResult';
 import type { UiStateGetParams } from './UiStateGetParams';
 import type { UiStateSetParams } from './UiStateSetParams';
+import type { WorkspaceDetectParams } from './WorkspaceDetectParams';
+import type { WorkspaceDiffParams } from './WorkspaceDiffParams';
+import type { WorktreeCreateParams } from './WorktreeCreateParams';
+import type { WorktreeDiff } from './WorktreeDiff';
+import type { WorktreeEntry } from './WorktreeEntry';
+import type { WorktreeListParams } from './WorktreeListParams';
+import type { WorktreeRemoveParams } from './WorktreeRemoveParams';
 
 /** Wire protocol version checked by `system.hello`. */
 export const PROTOCOL_VERSION = 1;
@@ -54,6 +85,14 @@ export const UPDATE_MAX_TEXT_BYTES = 262144;
 export const AGENT_GET_MAX_LIMIT = 1000;
 /** Approximate serialized size of one `agent.get` page of updates. */
 export const AGENT_GET_PAGE_BYTES = 524288;
+/** Default `limit` of `recorder.steps`. */
+export const RECORDER_STEPS_DEFAULT_LIMIT = 200;
+/** Largest `limit` of `recorder.steps` (larger values are clamped). */
+export const RECORDER_STEPS_MAX_LIMIT = 1000;
+/** Step text in `recorder.steps` and recorder events is cut to about this many bytes. */
+export const STEP_LIST_TEXT_BYTES = 2048;
+/** Most text a recorded step keeps (UTF-8 bytes). */
+export const STEP_MAX_TEXT_BYTES = 65536;
 
 /** Frame kind byte. */
 export const FrameKind = {
@@ -82,6 +121,15 @@ export const ErrorCode = {
   HarnessUnavailable: -32011,
   InvalidAgentState: -32012,
   GitError: -32013,
+  ProjectNotFound: -32014,
+  WorktreeNotFound: -32015,
+  WorktreeBusy: -32016,
+  NotARepository: -32017,
+  RunNotFound: -32020,
+  StepNotFound: -32021,
+  SnapshotUnavailable: -32022,
+  RewindConflict: -32023,
+  RecorderError: -32024,
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
@@ -110,6 +158,24 @@ export interface Methods {
   'agent.remove': { params: AgentRemoveParams; result: null };
   'inbox.list': { params: NoParams; result: Array<InboxItem> };
   'inbox.respond': { params: InboxRespondParams; result: null };
+  'workspace.detect': { params: WorkspaceDetectParams; result: RepoDetection };
+  'workspace.projects.list': { params: NoParams; result: Array<Project> };
+  'workspace.projects.add': { params: ProjectAddParams; result: Project };
+  'workspace.projects.remove': { params: ProjectRemoveParams; result: null };
+  'workspace.worktrees.list': { params: WorktreeListParams; result: Array<WorktreeEntry> };
+  'workspace.worktrees.create': { params: WorktreeCreateParams; result: WorktreeEntry };
+  'workspace.worktrees.remove': { params: WorktreeRemoveParams; result: null };
+  'workspace.diff': { params: WorkspaceDiffParams; result: WorktreeDiff };
+  'recorder.runs': { params: RecorderRunsParams; result: Array<RunInfo> };
+  'recorder.steps': { params: RecorderStepsParams; result: RecorderStepsResult };
+  'recorder.step': { params: RecorderStepParams; result: StepInfo };
+  'recorder.stepDiff': { params: RecorderStepDiffParams; result: RecorderDiffResult };
+  'recorder.rewindPreview': { params: RecorderRewindParams; result: RewindPreview };
+  'recorder.rewind': { params: RecorderRewindConfirmParams; result: RewindResult };
+  'recorder.fork': { params: RecorderForkParams; result: RecorderForkResult };
+  'recorder.blame': { params: RecorderBlameParams; result: BlameResult };
+  'recorder.export': { params: RecorderExportParams; result: RecorderExportResult };
+  'recorder.gc': { params: RecorderGcParams; result: GcReport };
 }
 
 export type MethodName = keyof Methods;
@@ -141,4 +207,22 @@ export const METHODS = [
   'agent.remove',
   'inbox.list',
   'inbox.respond',
+  'workspace.detect',
+  'workspace.projects.list',
+  'workspace.projects.add',
+  'workspace.projects.remove',
+  'workspace.worktrees.list',
+  'workspace.worktrees.create',
+  'workspace.worktrees.remove',
+  'workspace.diff',
+  'recorder.runs',
+  'recorder.steps',
+  'recorder.step',
+  'recorder.stepDiff',
+  'recorder.rewindPreview',
+  'recorder.rewind',
+  'recorder.fork',
+  'recorder.blame',
+  'recorder.export',
+  'recorder.gc',
 ] as const satisfies readonly MethodName[];

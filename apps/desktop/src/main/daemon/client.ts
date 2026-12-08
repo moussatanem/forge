@@ -270,7 +270,7 @@ export class DaemonClient {
       } satisfies MethodParams<'system.hello'>)) as MethodResult<'system.hello'>;
       if (this.transport !== transport) return;
       await this.send('subscribe', {
-        topics: ['sessions', 'agents', 'inbox'],
+        topics: ['sessions', 'agents', 'inbox', 'workspace', 'recorder'],
       } satisfies MethodParams<'subscribe'>);
       if (this.transport !== transport) return;
       this.ready = true;

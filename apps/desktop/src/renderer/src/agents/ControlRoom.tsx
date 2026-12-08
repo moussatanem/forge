@@ -212,7 +212,7 @@ export function ControlRoom(): React.JSX.Element {
           type="button"
           className="btn btn-primary ml-auto"
           disabled={!connected}
-          title={`New agent (${keysFor('agent.new')})`}
+          title={`New agent (${keysFor('worktree.compose')})`}
           data-testid="new-agent"
           onClick={() => {
             useAgents.getState().setNewAgentOpen(true);
@@ -229,8 +229,8 @@ export function ControlRoom(): React.JSX.Element {
           <div className="mx-auto mt-[12vh] max-w-sm text-center">
             <h2 className="text-sm text-fg">No agents yet</h2>
             <p className="mt-2 text-xs leading-relaxed text-muted">
-              Start one with New agent ({keysFor('agent.new')}). The Demo agent runs offline in a
-              scratch folder and shows plans, tool calls, diffs and approvals.
+              Start one with New agent ({keysFor('worktree.compose')}). The Demo agent runs offline
+              in a scratch folder and shows plans, tool calls, diffs and approvals.
             </p>
           </div>
         ) : (
