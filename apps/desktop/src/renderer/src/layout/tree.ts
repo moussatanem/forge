@@ -5,11 +5,32 @@
 /** `row`: children side by side (split right). `column`: stacked (split down). */
 export type SplitDirection = 'row' | 'column';
 
-export interface PaneNode {
+/** A terminal pane. Stored layouts from before agent panes have no `kind`. */
+export interface TerminalPaneNode {
   readonly type: 'pane';
+  readonly kind?: 'terminal';
   readonly id: string;
   /** Daemon session shown in this pane, once created. */
   readonly sessionId?: string;
+}
+
+/** An agent detail pane. The agent may no longer exist; the pane then says so. */
+export interface AgentPaneNode {
+  readonly type: 'pane';
+  readonly kind: 'agent';
+  readonly id: string;
+  readonly agentId: string;
+}
+
+export type PaneNode = TerminalPaneNode | AgentPaneNode;
+
+export function isAgentPane(p: PaneNode): p is AgentPaneNode {
+  return p.kind === 'agent';
+}
+
+/** Session of a terminal pane; undefined for agent panes and panes without a session yet. */
+export function paneSessionId(p: PaneNode): string | undefined {
+  return isAgentPane(p) ? undefined : p.sessionId;
 }
 
 export interface SplitNode {
@@ -101,9 +122,10 @@ export function setPaneSession(
   paneId: string,
   sessionId: string | undefined,
 ): LayoutNode {
-  return mapPane(node, paneId, (p) =>
-    sessionId === undefined ? { type: 'pane', id: p.id } : { ...p, sessionId },
-  );
+  return mapPane(node, paneId, (p) => {
+    if (isAgentPane(p)) return p;
+    return sessionId === undefined ? { type: 'pane', id: p.id } : { ...p, sessionId };
+  });
 }
 
 export function setRatio(node: LayoutNode, splitId: string, ratio: number): LayoutNode {
@@ -136,7 +158,10 @@ function replaceTab(state: LayoutState, tab: TabState): LayoutState {
 }
 
 export function addTab(state: LayoutState, ids: IdGen = defaultIdGen): LayoutState {
-  const pane: PaneNode = { type: 'pane', id: ids() };
+  return addTabWith(state, { type: 'pane', id: ids() }, ids);
+}
+
+function addTabWith(state: LayoutState, pane: PaneNode, ids: IdGen): LayoutState {
   const tab: TabState = { id: ids(), root: pane, focusedPaneId: pane.id };
   const i = state.tabs.findIndex((t) => t.id === state.activeTabId);
   const tabs = [...state.tabs];
@@ -229,6 +254,35 @@ export function updateTabRoot(
   return root === tab.root ? state : replaceTab(state, { ...tab, root });
 }
 
+/** The first pane (in tab order) showing `agentId`, if any. */
+export function findAgentPane(state: LayoutState, agentId: string): AgentPaneNode | null {
+  for (const tab of state.tabs) {
+    for (const p of panesOf(tab.root)) {
+      if (isAgentPane(p) && p.agentId === agentId) return p;
+    }
+  }
+  return null;
+}
+
+/**
+ * Shows an agent's detail pane: focuses the pane already showing it, else opens it in a new tab
+ * (`where: 'tab'`) or next to the focused pane (`'right'` / `'down'`).
+ */
+export function openAgentPane(
+  state: LayoutState,
+  agentId: string,
+  where: 'tab' | SplitDirection = 'tab',
+  ids: IdGen = defaultIdGen,
+): LayoutState {
+  const existing = findAgentPane(state, agentId);
+  if (existing !== null) return focusPane(state, existing.id);
+  const pane: AgentPaneNode = { type: 'pane', kind: 'agent', id: ids(), agentId };
+  const tab = activeTab(state);
+  if (where === 'tab' || tab === null) return addTabWith(state, pane, ids);
+  const root = splitPane(tab.root, tab.focusedPaneId, where, pane, ids());
+  return replaceTab(state, { ...tab, root, focusedPaneId: pane.id });
+}
+
 /** Sets the session of a pane wherever it is. */
 export function assignSession(
   state: LayoutState,
@@ -245,7 +299,8 @@ export function reconcileSessions(state: LayoutState, live: ReadonlySet<string>)
   let next = state;
   for (const tab of state.tabs) {
     for (const p of panesOf(tab.root)) {
-      if (p.sessionId !== undefined && !live.has(p.sessionId)) {
+      const sessionId = paneSessionId(p);
+      if (sessionId !== undefined && !live.has(sessionId)) {
         next = assignSession(next, p.id, undefined);
       }
     }
@@ -280,6 +335,13 @@ function parseNode(v: unknown, seen: Set<string>, depth: number): LayoutNode | n
   if (typeof id !== 'string' || id === '' || seen.has(id)) return null;
   seen.add(id);
   if (v['type'] === 'pane') {
+    if (v['kind'] === 'agent') {
+      const agentId = v['agentId'];
+      return typeof agentId === 'string' && agentId !== ''
+        ? { type: 'pane', kind: 'agent', id, agentId }
+        : null;
+    }
+    if (v['kind'] !== undefined && v['kind'] !== 'terminal') return null;
     const sessionId = v['sessionId'];
     if (sessionId === undefined) return { type: 'pane', id };
     return typeof sessionId === 'string' ? { type: 'pane', id, sessionId } : null;

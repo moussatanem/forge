@@ -53,9 +53,38 @@ describe('DaemonClient', () => {
       client: { name: 'test', version: '0' },
       token: 'secret',
     });
-    expect(t?.requests[1]?.params).toEqual({ topics: ['sessions'] });
+    expect(t?.requests[1]?.params).toEqual({ topics: ['sessions', 'agents', 'inbox'] });
     expect(client.state).toEqual({ status: 'ready', daemonVersion: '9.9.9', epoch: 1 });
     expect(states.map((s) => s.status)).toEqual(['connecting', 'ready']);
+    client.stop();
+  });
+
+  it('matches replies to requests by id, whatever order they arrive in', async () => {
+    // agent.* replies are not answered in order: hold them and answer the last one first.
+    const { client, transports } = setup(
+      daemonResponder((req) => (req.method.startsWith('agent.') ? undefined : { result: null })),
+    );
+    client.start();
+    await settle();
+    const t = transports[0];
+    const harnesses = client.request('agent.harnesses', {});
+    const create = client.request('agent.create', {
+      harnessId: 'demo',
+      location: { kind: 'dir', path: '/tmp/x' },
+    });
+    const remove = client.request('agent.remove', { id: 'a1' });
+    const sent = (t?.requests ?? []).filter((r) => r.method.startsWith('agent.'));
+    expect(sent.map((r) => r.method)).toEqual(['agent.harnesses', 'agent.create', 'agent.remove']);
+    const reply = (method: string, result: unknown): void => {
+      const req = sent.find((r) => r.method === method);
+      t?.push({ jsonrpc: '2.0', id: req?.id, result });
+    };
+    reply('agent.remove', null);
+    reply('agent.create', { id: 'new' });
+    reply('agent.harnesses', [{ id: 'demo' }]);
+    await expect(remove).resolves.toBeNull();
+    await expect(create).resolves.toEqual({ id: 'new' });
+    await expect(harnesses).resolves.toEqual([{ id: 'demo' }]);
     client.stop();
   });
 

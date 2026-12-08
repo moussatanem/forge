@@ -88,6 +88,11 @@ export class PaneTerminal {
     sessionId: string | undefined,
     private readonly hooks: PaneHooks,
     private readonly bridge: ForgeBridge = window.forge,
+    /**
+     * Shows a session it does not own (an agent's live terminal, D-040): it only ever attaches
+     * to `sessionId`; it never creates, restarts or closes a session.
+     */
+    readonly owned = false,
   ) {
     this.sessionId = sessionId;
     this.element = document.createElement('div');
@@ -281,9 +286,9 @@ export class PaneTerminal {
     }, NOTICE_MS);
   }
 
-  /** Replaces an ended session by a fresh one in the same pane. */
+  /** Replaces an ended session by a fresh one in the same pane (never for `owned` panes). */
   restart(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.owned) return;
     const old = this.sessionId;
     this.exited = false;
     this.dropChannel(true);
@@ -303,7 +308,7 @@ export class PaneTerminal {
     if (this.noticeTimer !== null) clearTimeout(this.noticeTimer);
     this.dropChannel(true);
     const id = this.sessionId;
-    if (closeSession && id !== undefined) {
+    if (closeSession && !this.owned && id !== undefined) {
       call('session.close', { id, force: false }).catch(ignore);
     }
     this.unmount();
@@ -331,7 +336,8 @@ export class PaneTerminal {
     const stale = (): boolean => this.disposed || this.boundEpoch !== epoch;
     this.startFailed = false;
     try {
-      if (mode === 'reattach' && this.sessionId === undefined) {
+      // An owned pane never starts a session of its own.
+      if ((mode === 'reattach' || this.owned) && this.sessionId === undefined) {
         if (!this.exited) this.markExited();
         return;
       }
@@ -342,7 +348,7 @@ export class PaneTerminal {
         } catch (err) {
           if (!(err instanceof DaemonError && err.code === ErrorCode.SessionNotFound)) throw err;
           if (stale()) return;
-          if (mode === 'reattach') {
+          if (mode === 'reattach' || this.owned) {
             this.setSession(undefined);
             if (!this.exited) this.markExited();
             return;
@@ -418,7 +424,7 @@ export class PaneTerminal {
 
   private input(data: string | Uint8Array): void {
     if (this.exited) {
-      if (data === '\r') this.restart();
+      if (data === '\r' && !this.owned) this.restart();
       return;
     }
     if (this.detached || this.startFailed) {

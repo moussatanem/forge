@@ -12,6 +12,8 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates (path deps). External deps are added here only once a crate uses them.
+forge-agents = { path = "crates/forge-agents" }
+forge-git = { path = "crates/forge-git" }
 forge-protocol = { path = "crates/forge-protocol" }
 forge-pty = { path = "crates/forge-pty" }
 landlock = "0.4"
@@ -29,6 +31,14 @@ tracing-appender = "0.2"
 directories = "6"
 uuid = "1"
 getrandom = "0.4"
+# Phase 4 agents (forge-agents, forge-fake-agent).
+agent-client-protocol = "=5.7.0"
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+which = "8"
+regex = "1"
+strip-ansi-escapes = "0.2"
+sha2 = "0.11"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

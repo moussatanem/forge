@@ -4,6 +4,7 @@ import {
   BRIDGE_KEY,
   IpcChannel,
   type ConnectionState,
+  type DesktopNote,
   type ForgeBridge,
   type RpcOutcome,
 } from '../shared/bridge';
@@ -86,6 +87,18 @@ const bridge: ForgeBridge = Object.freeze({
 
   toggleDevTools(): void {
     ipcRenderer.send(IpcChannel.ToggleDevTools);
+  },
+
+  pickDirectory(defaultPath?: string): Promise<string | null> {
+    return ipcRenderer.invoke(IpcChannel.PickDirectory, defaultPath) as Promise<string | null>;
+  },
+
+  createScratchDir(): Promise<string> {
+    return ipcRenderer.invoke(IpcChannel.CreateScratchDir) as Promise<string>;
+  },
+
+  notify(note: DesktopNote): void {
+    ipcRenderer.send(IpcChannel.Notify, { title: note.title, body: note.body });
   },
 });
 

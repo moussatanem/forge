@@ -21,6 +21,13 @@ Claude Code additionally reads `CLAUDE.md`, which imports this file.
   Core idea: *"The harness asks. The terminal knows, and the terminal enforces."*
 - Core pillars, in priority order: flight recorder + rewind, coordination bus (MCP) + conflict
   radar, policy enforcement, orchestration, harness arena.
+- **It is a terminal, never an IDE.** Agents and shells are real terminal tabs, and terminal behaviour
+  (keys, scrollback, splits, copy/paste, TUIs) always stays intact and takes priority over app
+  features. Rich views (agent activity, timeline, inbox, diffs) are layers or extra tabs on top.
+  No code editor, no file-editing explorer, no language tooling; review is read-only.
+- UI layout is inspired by Orca (projects → worktrees sidebar, per-worktree tabs/panes, agents as
+  terminal tabs). Inspiration only: write original code, keep our own visual identity, never copy
+  another product's assets, names or branding.
 - **Observability / telemetry export (Langfuse, OpenTelemetry, cost dashboards) is a SIDE
   FEATURE.** Never let it drive architecture or shift the roadmap. It consumes data the core
   already produces; it never adds requirements to the core.

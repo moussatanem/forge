@@ -17,9 +17,13 @@ import {
   splitPane,
   assignSession,
   activeTab,
+  findAgentPane,
+  openAgentPane,
+  paneSessionId,
   type IdGen,
   type LayoutNode,
 } from './tree';
+import { must } from '../testing/must';
 
 function ids(): IdGen {
   let n = 0;
@@ -176,5 +180,62 @@ describe('persistence', () => {
     const r = reconcileSessions(l, new Set(['alive']));
     const tab = activeTab(r);
     expect(tab === null ? [] : panesOf(tab.root)).toEqual([pane('id1', 'alive'), pane('id3')]);
+  });
+});
+
+describe('agent panes', () => {
+  it('opens an agent in a new tab, and focuses it instead of opening twice', () => {
+    const gen = ids();
+    let l = addTab(EMPTY_LAYOUT, gen);
+    l = openAgentPane(l, 'agent-1', 'tab', gen);
+    expect(l.tabs).toHaveLength(2);
+    const p = findAgentPane(l, 'agent-1');
+    expect(p).toEqual({ type: 'pane', kind: 'agent', id: 'id3', agentId: 'agent-1' });
+    expect(activeTab(l)?.focusedPaneId).toBe('id3');
+    l = { ...l, activeTabId: l.tabs[0]?.id ?? null };
+    l = openAgentPane(l, 'agent-1', 'tab', gen);
+    expect(l.tabs).toHaveLength(2);
+    expect(activeTab(l)?.focusedPaneId).toBe('id3');
+  });
+
+  it('opens an agent next to the focused pane', () => {
+    const gen = ids();
+    let l = addTab(EMPTY_LAYOUT, gen);
+    l = openAgentPane(l, 'a', 'row', gen);
+    const tab = activeTab(l);
+    expect(tab?.root.type).toBe('split');
+    expect(panesOf(must(tab).root).map((p) => p.kind ?? 'terminal')).toEqual(['terminal', 'agent']);
+  });
+
+  it('never gives an agent pane a session and keeps it through reconciliation', () => {
+    const gen = ids();
+    let l = openAgentPane(EMPTY_LAYOUT, 'a', 'tab', gen);
+    const id = must(findAgentPane(l, 'a')).id;
+    expect(assignSession(l, id, 's1')).toEqual(l);
+    expect(paneSessionId(must(findAgentPane(l, 'a')))).toBeUndefined();
+    l = reconcileSessions(l, new Set());
+    expect(findAgentPane(l, 'a')).not.toBeNull();
+  });
+
+  it('persists agent panes next to terminal panes', () => {
+    const gen = ids();
+    let l = addTab(EMPTY_LAYOUT, gen);
+    l = assignSession(l, must(activeTab(l)).focusedPaneId, 'sess');
+    l = openAgentPane(l, 'agent-9', 'column', gen);
+    const back = parseLayout(JSON.parse(JSON.stringify(serializeLayout(l))));
+    expect(back).toEqual(l);
+    expect(panesOf(must(must(back).tabs[0]).root).map(paneSessionId)).toEqual(['sess', undefined]);
+  });
+
+  it('rejects malformed agent panes', () => {
+    const wrap = (root: unknown): unknown => ({
+      version: 1,
+      tabs: [{ id: 't', root, focusedPaneId: 'p' }],
+      activeTabId: 't',
+    });
+    expect(parseLayout(wrap({ type: 'pane', kind: 'agent', id: 'p' }))).toBeNull();
+    expect(parseLayout(wrap({ type: 'pane', kind: 'agent', id: 'p', agentId: 3 }))).toBeNull();
+    expect(parseLayout(wrap({ type: 'pane', kind: 'browser', id: 'p' }))).toBeNull();
+    expect(parseLayout(wrap({ type: 'pane', kind: 'terminal', id: 'p' }))).not.toBeNull();
   });
 });

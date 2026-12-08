@@ -1,11 +1,28 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, ipcMain, session, shell, type WebContents } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Notification,
+  session,
+  shell,
+  type WebContents,
+} from 'electron';
 import { IpcChannel } from '../shared/bridge';
 import { DaemonClient } from './daemon/client';
-import { ChannelTracker, detachOwner, registerIpc, trustedUrlMatcher } from './daemon/ipc';
+import {
+  ChannelTracker,
+  detachOwner,
+  isTrustedSender,
+  registerIpc,
+  senderInfo,
+  trustedUrlMatcher,
+} from './daemon/ipc';
 import { DaemonLauncher, resolveDaemonBinary } from './daemon/launcher';
 import { allowedExternalUrl } from './external-url';
+import { pruneScratchDirs, registerOsIpc } from './os-ipc';
 import { navigationAllowed, runtimeFlags } from './runtime-flags';
 
 const rendererIndex = join(__dirname, '../renderer/index.html');
@@ -133,15 +150,41 @@ void app.whenReady().then(() => {
   });
   session.defaultSession.setPermissionCheckHandler(() => false);
 
+  const isTrustedUrl = trustedUrlMatcher(devUrl, pathToFileURL(rendererIndex).href);
   registerIpc({
     ipcMain,
     backend: daemon,
-    isTrustedUrl: trustedUrlMatcher(devUrl, pathToFileURL(rendererIndex).href),
+    isTrustedUrl,
     appContents,
     getConnection: () => daemon.state,
     isDev,
     tracker,
   });
+  // Notifications shown and not yet dismissed; kept referenced so their click handler survives GC.
+  const liveNotes = new Set<Notification>();
+  registerOsIpc({
+    ipcMain,
+    trusted: (e) => isTrustedSender(senderInfo(e, appContents()), isTrustedUrl),
+    window: () => (mainWindow !== null && !mainWindow.isDestroyed() ? mainWindow : null),
+    headless,
+    showOpenDialog: (win, opts) => dialog.showOpenDialog(win, opts),
+    showNotification: (note, onClick) => {
+      if (!Notification.isSupported()) return;
+      const n = new Notification({ title: note.title, body: note.body });
+      liveNotes.add(n);
+      const forget = (): void => {
+        liveNotes.delete(n);
+      };
+      n.on('click', () => {
+        forget();
+        onClick();
+      });
+      n.on('close', forget);
+      n.show();
+    },
+  });
+  // Best effort, in the background: old empty Demo scratch folders only.
+  void pruneScratchDirs();
   daemon.start();
 
   createMainWindow();

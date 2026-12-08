@@ -1,21 +1,20 @@
 import { closeTabById, runCommand } from '../commands';
-import { formatKeys, KEYMAP } from '../keymap';
-import { PLATFORM } from '../platform';
+import { keysFor } from '../keys';
+import { useAgents } from '../store/agents';
 import { useApp } from '../store/app';
 import { useLayout } from '../store/layout';
-import { findPane, type TabState } from './tree';
-
-function keysFor(id: string): string {
-  const spec = KEYMAP.find((c) => c.id === id)?.keys[PLATFORM] ?? '';
-  return formatKeys(spec, PLATFORM).join(PLATFORM === 'mac' ? '' : '+');
-}
+import { findPane, isAgentPane, paneSessionId, type TabState } from './tree';
 
 function useTabTitle(tab: TabState): string {
-  return useApp((s) => {
-    const pane = findPane(tab.root, tab.focusedPaneId);
-    const info = pane?.sessionId !== undefined ? s.sessions[pane.sessionId] : undefined;
-    return info?.title ?? 'Terminal';
-  });
+  const pane = findPane(tab.root, tab.focusedPaneId);
+  const agentId = pane !== null && isAgentPane(pane) ? pane.agentId : null;
+  const sessionId = pane === null ? undefined : paneSessionId(pane);
+  const agentName = useAgents((s) => (agentId === null ? null : (s.agents[agentId]?.name ?? null)));
+  const sessionTitle = useApp((s) =>
+    sessionId !== undefined ? (s.sessions[sessionId]?.title ?? null) : null,
+  );
+  if (agentId !== null) return agentName ?? 'Agent';
+  return sessionTitle ?? 'Terminal';
 }
 
 function CloseIcon(): React.JSX.Element {

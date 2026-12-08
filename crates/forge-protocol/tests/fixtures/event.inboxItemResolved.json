@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "kind": "inboxItemResolved",
+    "itemId": "01938b01-2b3c-7d4e-9f50-6b7c8d9e0f12",
+    "outcome": {
+      "kind": "decision",
+      "decision": "allowOnce"
+    },
+    "by": "user"
+  }
+}

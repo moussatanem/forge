@@ -3,6 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -42,7 +44,8 @@ impl Daemon {
 
     /// Run `cmd` (which must end up exec-ing forged) with the test environment.
     async fn launch(mut cmd: Command, dir: &Path) -> Result<Self, String> {
-        let mut child = cmd
+        common::isolate_path(&mut cmd, dir);
+        let mut child = common::tie_to_test(&mut cmd)
             .env("FORGE_RUNTIME_DIR", dir)
             .env_remove("FORGE_DATA_DIR")
             .env("SHELL", "/bin/sh")
@@ -103,6 +106,12 @@ impl Daemon {
             .unwrap()
             .unwrap();
         assert!(status.success(), "forged exited with {status}");
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        common::reap(&mut self.child);
     }
 }
 
@@ -767,4 +776,19 @@ fn open_files(pid: u32) -> Vec<String> {
         .filter_map(|l| l.strip_prefix('n'))
         .map(str::to_owned)
         .collect()
+}
+
+/// With `FORGE_EXIT_ON_STDIN_EOF=1` (set by the harness) the daemon shuts down
+/// cleanly once its stdin pipe closes, as it does when the test process dies.
+#[tokio::test]
+async fn exits_when_stdin_closes() {
+    let mut d = Daemon::start().await;
+    let socket = PathBuf::from(&d.ready.socket_path);
+    drop(d.child.stdin.take());
+    let status = tokio::time::timeout(TIMEOUT, d.child.wait())
+        .await
+        .expect("forged kept running after stdin closed")
+        .unwrap();
+    assert!(status.success(), "forged exited with {status}");
+    assert!(!socket.exists(), "socket left behind");
 }

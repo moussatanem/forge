@@ -14,6 +14,9 @@ export type PaneStatus =
   /** `op`: what failed; a failed `reattach` is retried automatically, a failed `start` is not. */
   | { readonly kind: 'error'; readonly op: 'start' | 'reattach'; readonly message: string };
 
+/** Main area shown next to the activity bar. */
+export type View = 'terminals' | 'agents' | 'inbox';
+
 interface AppStore {
   readonly connection: ConnectionState;
   /** Daemon sessions by id, mirrored from `session.list` and session events. */
@@ -24,6 +27,7 @@ interface AppStore {
   /** App-level problem shown in the status bar until it is resolved (e.g. layout not saved). */
   readonly notice: string | null;
   readonly paletteOpen: boolean;
+  readonly view: View;
   setConnection(c: ConnectionState): void;
   setSessions(list: readonly SessionInfo[]): void;
   applyEvent(e: DaemonEvent): void;
@@ -31,6 +35,7 @@ interface AppStore {
   setPaneNotice(paneId: string, text: string | null): void;
   setNotice(text: string | null): void;
   setPaletteOpen(open: boolean): void;
+  setView(view: View): void;
 }
 
 export const useApp = create<AppStore>()((set) => ({
@@ -40,6 +45,7 @@ export const useApp = create<AppStore>()((set) => ({
   paneNotice: {},
   notice: null,
   paletteOpen: false,
+  view: 'terminals',
   setConnection: (connection) => {
     set({ connection });
   },
@@ -74,6 +80,9 @@ export const useApp = create<AppStore>()((set) => ({
   },
   setPaletteOpen: (paletteOpen) => {
     set({ paletteOpen });
+  },
+  setView: (view) => {
+    set({ view });
   },
 }));
 
@@ -110,5 +119,31 @@ export function applySessionEvent(
       >;
       return { ...sessions, [e.id]: { ...rest, state } };
     }
+    case 'agentCreated':
+    case 'agentStatusChanged':
+    case 'agentUpdate':
+    case 'agentRemoved':
+    case 'inboxItemAdded':
+    case 'inboxItemResolved':
+      // Folded by store/agents.ts.
+      return sessions;
+    case 'resync':
+      // Reloaded with `session.list` by sync.ts.
+      return sessions;
   }
+}
+
+/**
+ * The user's own terminals. Sessions owned by an agent (its live terminal, D-040) only show
+ * inside that agent's pane: never as plain panes, never restored into the layout.
+ */
+export function isUserSession(s: SessionInfo): boolean {
+  return s.owner === undefined;
+}
+
+/** Ids of the sessions a plain terminal pane may show (restore / reattach). */
+export function userSessionIds(list: Iterable<SessionInfo>): Set<string> {
+  const out = new Set<string>();
+  for (const s of list) if (isUserSession(s)) out.add(s.id);
+  return out;
 }

@@ -1,10 +1,16 @@
 import { useEffect } from 'react';
 import type { ConnectionState } from '../../shared/bridge';
+import { ControlRoom } from './agents/ControlRoom';
+import { NewAgentDialog } from './agents/NewAgentDialog';
+import { RemoveAgentDialog } from './agents/RemoveAgentDialog';
+import { ActivityBar } from './chrome/ActivityBar';
 import { StatusBar } from './chrome/StatusBar';
+import { InboxView } from './inbox/InboxView';
 import { SplitView } from './layout/SplitView';
 import { TabBar } from './layout/TabBar';
 import { activeTab, panesOf } from './layout/tree';
 import { CommandPalette } from './palette/CommandPalette';
+import { useAgents } from './store/agents';
 import { useApp } from './store/app';
 import { useLayout } from './store/layout';
 import { findPaneTerminal } from './terminal/registry';
@@ -61,31 +67,57 @@ export function App(): React.JSX.Element {
   const tab = useLayout((s) => activeTab(s.layout));
   const conn = useApp((s) => s.connection);
   const paletteOpen = useApp((s) => s.paletteOpen);
+  const view = useApp((s) => s.view);
+  const dialogOpen = useAgents((s) => s.newAgentOpen || s.removeTarget !== null);
   const focusedPaneId = tab?.focusedPaneId;
 
   // Keyboard focus follows the focused pane (after commands, tab switches, palette close).
+  // Agent panes focus their own prompt box.
   useEffect(() => {
-    if (paletteOpen || focusedPaneId === undefined) return;
+    if (paletteOpen || dialogOpen || view !== 'terminals' || focusedPaneId === undefined) return;
     findPaneTerminal(focusedPaneId)?.focus();
-  }, [focusedPaneId, tab?.id, paletteOpen]);
+  }, [focusedPaneId, tab?.id, paletteOpen, dialogOpen, view]);
 
   return (
     <div className="flex h-full flex-col bg-term text-fg">
-      <TabBar />
-      <main className="relative min-h-0 flex-1">
-        {restored && tab !== null && (
-          <SplitView
-            key={tab.id}
-            tabId={tab.id}
-            node={tab.root}
-            focusedPaneId={tab.focusedPaneId}
-            multi={panesOf(tab.root).length > 1}
-          />
-        )}
-        <ConnectionNotice conn={conn} restored={restored} />
-      </main>
+      <div className="flex min-h-0 flex-1">
+        <ActivityBar />
+        <div className="relative min-w-0 flex-1">
+          {/* Terminals stay mounted (and sized) while another view shows: only hidden. */}
+          <section
+            className={`absolute inset-0 flex flex-col ${view === 'terminals' ? '' : 'invisible'}`}
+            aria-hidden={view !== 'terminals'}
+          >
+            <TabBar />
+            <main className="relative min-h-0 flex-1">
+              {restored && tab !== null && (
+                <SplitView
+                  key={tab.id}
+                  tabId={tab.id}
+                  node={tab.root}
+                  focusedPaneId={tab.focusedPaneId}
+                  multi={panesOf(tab.root).length > 1}
+                />
+              )}
+            </main>
+          </section>
+          {view === 'agents' && (
+            <section className="absolute inset-0 bg-term">
+              <ControlRoom />
+            </section>
+          )}
+          {view === 'inbox' && (
+            <section className="absolute inset-0 bg-term">
+              <InboxView />
+            </section>
+          )}
+          <ConnectionNotice conn={conn} restored={restored} />
+        </div>
+      </div>
       <StatusBar />
       <CommandPalette />
+      <NewAgentDialog />
+      <RemoveAgentDialog />
     </div>
   );
 }

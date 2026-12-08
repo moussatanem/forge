@@ -177,7 +177,7 @@ export interface IpcDeps {
   readonly tracker: ChannelTracker;
 }
 
-function senderInfo(
+export function senderInfo(
   event: IpcMainEvent | IpcMainInvokeEvent,
   appContents: WebContents | null,
 ): SenderInfo {

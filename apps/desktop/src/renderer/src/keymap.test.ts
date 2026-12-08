@@ -37,6 +37,29 @@ describe('keymap', () => {
     }
   });
 
+  it('binds the view, agent and inbox commands on both platforms', () => {
+    const ev = { ctrlKey: true, shiftKey: true, altKey: false, metaKey: false };
+    expect(commandForEvent('linux', false, { ...ev, code: 'Digit1' })).toBe('view.terminals');
+    expect(commandForEvent('linux', false, { ...ev, code: 'Digit2' })).toBe('view.agents');
+    expect(commandForEvent('linux', false, { ...ev, code: 'Digit3' })).toBe('view.inbox');
+    expect(commandForEvent('linux', false, { ...ev, code: 'KeyN' })).toBe('agent.new');
+    const mac = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: true };
+    expect(commandForEvent('mac', false, { ...mac, code: 'Digit2' })).toBe('view.agents');
+    expect(commandForEvent('mac', false, { ...mac, code: 'Period' })).toBe('agent.interrupt');
+    expect(
+      commandForEvent('mac', false, { ...mac, shiftKey: true, altKey: true, code: 'KeyY' }),
+    ).toBe('inbox.allowAlways');
+  });
+
+  it('binds the agent view toggle and remove on both platforms', () => {
+    const linux = { ctrlKey: true, shiftKey: true, altKey: false, metaKey: false };
+    const mac = { ctrlKey: false, shiftKey: true, altKey: false, metaKey: true };
+    expect(commandForEvent('linux', false, { ...linux, code: 'KeyJ' })).toBe('agent.toggleView');
+    expect(commandForEvent('mac', false, { ...mac, code: 'KeyJ' })).toBe('agent.toggleView');
+    expect(commandForEvent('linux', false, { ...linux, code: 'Backspace' })).toBe('agent.remove');
+    expect(commandForEvent('mac', false, { ...mac, code: 'Backspace' })).toBe('agent.remove');
+  });
+
   it('parses bindings', () => {
     expect(parseBinding('Ctrl+Shift+]')).toEqual({
       ctrl: true,

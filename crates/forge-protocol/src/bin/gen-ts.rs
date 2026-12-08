@@ -15,10 +15,15 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use forge_protocol::PROTOCOL_VERSION;
+use forge_protocol::agent::{
+    AGENT_GET_MAX_LIMIT, AGENT_GET_PAGE_BYTES, GitErrorData, HarnessUnavailableData, MAX_AGENTS,
+    MAX_PROMPT_BYTES, TRANSCRIPT_MAX_BYTES, TRANSCRIPT_MAX_UPDATES, UPDATE_MAX_TEXT_BYTES,
+};
 use forge_protocol::event::{EVENT_METHOD, Event, Topic};
 use forge_protocol::frame::{
     CHANNEL_HEADER_LEN, FRAME_HEADER_LEN, FrameKind, MAX_FRAME_LEN, MAX_PTY_CHUNK,
 };
+use forge_protocol::inbox::InboxResolution;
 use forge_protocol::methods::{export_method_types, method_table};
 use forge_protocol::rpc::{ErrorCode, RpcNotification, RpcRequest, RpcResponse, ServerMessage};
 use forge_protocol::system::DaemonReady;
@@ -49,11 +54,17 @@ fn main() -> Result<(), BoxError> {
     export_method_types(&cfg)?;
     Event::export_all(&cfg)?;
     Topic::export_all(&cfg)?;
+    // Inlined (flattened) into `inboxItemResolved`; exported for client code.
+    InboxResolution::export_all(&cfg)?;
     RpcRequest::export_all(&cfg)?;
     RpcNotification::export_all(&cfg)?;
     RpcResponse::export_all(&cfg)?;
     ServerMessage::export_all(&cfg)?;
     DaemonReady::export_all(&cfg)?;
+    // `data` of GitError responses; not reachable from a method signature.
+    GitErrorData::export_all(&cfg)?;
+    // `data` of HarnessUnavailable responses; same.
+    HarnessUnavailableData::export_all(&cfg)?;
 
     std::fs::write(out_dir.join("methods.ts"), methods_ts(&cfg))?;
 
@@ -173,7 +184,48 @@ fn methods_ts(cfg: &ts_rs::Config) -> String {
         s,
         "/** JSON-RPC notification method carrying every `Event`. */"
     );
-    let _ = writeln!(s, "export const EVENT_METHOD = '{EVENT_METHOD}';\n");
+    let _ = writeln!(s, "export const EVENT_METHOD = '{EVENT_METHOD}';");
+    let _ = writeln!(s, "/** Most agents the daemon keeps at once. */");
+    let _ = writeln!(s, "export const MAX_AGENTS = {MAX_AGENTS};");
+    let _ = writeln!(
+        s,
+        "/** Largest prompt accepted by the daemon, in UTF-8 bytes. */"
+    );
+    let _ = writeln!(s, "export const MAX_PROMPT_BYTES = {MAX_PROMPT_BYTES};");
+    let _ = writeln!(s, "/** Most transcript updates retained per agent. */");
+    let _ = writeln!(
+        s,
+        "export const TRANSCRIPT_MAX_UPDATES = {TRANSCRIPT_MAX_UPDATES};"
+    );
+    let _ = writeln!(s, "/** Approximate transcript byte budget per agent. */");
+    let _ = writeln!(
+        s,
+        "export const TRANSCRIPT_MAX_BYTES = {TRANSCRIPT_MAX_BYTES};"
+    );
+    let _ = writeln!(
+        s,
+        "/** Most text kept per transcript update or inbox item (UTF-8 bytes); longer content is cut and flagged `truncated`. */"
+    );
+    let _ = writeln!(
+        s,
+        "export const UPDATE_MAX_TEXT_BYTES = {UPDATE_MAX_TEXT_BYTES};"
+    );
+    let _ = writeln!(
+        s,
+        "/** Most updates in one `agent.get` page (and the default `limit`). */"
+    );
+    let _ = writeln!(
+        s,
+        "export const AGENT_GET_MAX_LIMIT = {AGENT_GET_MAX_LIMIT};"
+    );
+    let _ = writeln!(
+        s,
+        "/** Approximate serialized size of one `agent.get` page of updates. */"
+    );
+    let _ = writeln!(
+        s,
+        "export const AGENT_GET_PAGE_BYTES = {AGENT_GET_PAGE_BYTES};\n"
+    );
 
     let _ = writeln!(s, "/** Frame kind byte. */");
     let _ = writeln!(s, "export const FrameKind = {{");

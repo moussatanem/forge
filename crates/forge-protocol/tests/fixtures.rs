@@ -7,7 +7,8 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use forge_protocol::event::{EVENT_METHOD, Event};
+use forge_protocol::agent::HarnessUnavailableData;
+use forge_protocol::event::{EVENT_METHOD, Event, Topic};
 use forge_protocol::frame::{Frame, FrameDecoder};
 use forge_protocol::methods::{self, METHODS, Method};
 use forge_protocol::rpc::{ErrorCode, RpcFailure, RpcNotification, RpcRequest, RpcSuccess};
@@ -74,22 +75,70 @@ fn method_fixtures_roundtrip() {
     check_method::<methods::Unsubscribe>(&mut seen);
     check_method::<methods::UiStateGet>(&mut seen);
     check_method::<methods::UiStateSet>(&mut seen);
+    check_method::<methods::AgentHarnesses>(&mut seen);
+    check_method::<methods::AgentCreate>(&mut seen);
+    check_method::<methods::AgentList>(&mut seen);
+    check_method::<methods::AgentGet>(&mut seen);
+    check_method::<methods::AgentPrompt>(&mut seen);
+    check_method::<methods::AgentCancel>(&mut seen);
+    check_method::<methods::AgentStop>(&mut seen);
+    check_method::<methods::AgentRemove>(&mut seen);
+    check_method::<methods::InboxList>(&mut seen);
+    check_method::<methods::InboxRespond>(&mut seen);
     for m in METHODS {
         assert!(seen.contains(&format!("{m}.request")), "{m} not covered");
     }
 }
 
+/// Extra request fixtures beyond the one pair per method.
+const EXTRA_REQUESTS: &[&str] = &["agent.create.custom.request"];
+
+#[test]
+fn extra_request_fixtures_roundtrip() {
+    let name = EXTRA_REQUESTS[0];
+    let value = load(name);
+    let req: RpcRequest = roundtrip(name, &value);
+    assert_eq!(req.method, methods::AgentCreate::NAME);
+    let params = req.params.clone().unwrap_or(Value::Null);
+    let p = methods::AgentCreate::parse_params(req.params).unwrap();
+    assert_eq!(serde_json::to_value(&p).unwrap(), params, "{name}");
+    assert_eq!(p.harness_id, "custom");
+    assert_eq!(
+        p.command.as_deref(),
+        Some(&["my-agent".to_owned(), "--acp".to_owned()][..])
+    );
+}
+
+/// Every event kind; each has an `event.<kind>` fixture.
+const EVENT_KINDS: &[(&str, Option<Topic>)] = &[
+    ("sessionCreated", Some(Topic::Sessions)),
+    ("sessionExited", Some(Topic::Sessions)),
+    ("sessionClosed", Some(Topic::Sessions)),
+    ("sessionTitleChanged", Some(Topic::Sessions)),
+    ("sessionCwdChanged", Some(Topic::Sessions)),
+    ("sessionDetached", Some(Topic::Sessions)),
+    ("agentCreated", Some(Topic::Agents)),
+    ("agentStatusChanged", Some(Topic::Agents)),
+    ("agentUpdate", Some(Topic::Agents)),
+    ("agentRemoved", Some(Topic::Agents)),
+    ("inboxItemAdded", Some(Topic::Inbox)),
+    ("inboxItemResolved", Some(Topic::Inbox)),
+    ("resync", None),
+];
+
+/// Every error fixture (`error.<name>`) with its code.
+const ERROR_CASES: &[(&str, ErrorCode)] = &[
+    ("parseError", ErrorCode::ParseError),
+    ("unauthorized", ErrorCode::Unauthorized),
+    ("incompatibleVersion", ErrorCode::IncompatibleVersion),
+    ("sessionNotFound", ErrorCode::SessionNotFound),
+    ("agentNotFound", ErrorCode::AgentNotFound),
+    ("harnessUnavailable", ErrorCode::HarnessUnavailable),
+];
+
 #[test]
 fn event_fixtures_roundtrip() {
-    let kinds = [
-        "sessionCreated",
-        "sessionExited",
-        "sessionClosed",
-        "sessionTitleChanged",
-        "sessionCwdChanged",
-        "sessionDetached",
-    ];
-    for kind in kinds {
+    for &(kind, topic) in EVENT_KINDS {
         let name = format!("event.{kind}");
         let value = load(&name);
         let note: RpcNotification = roundtrip(&name, &value);
@@ -97,24 +146,25 @@ fn event_fixtures_roundtrip() {
         let params = note.params.unwrap_or(Value::Null);
         let event: Event = roundtrip(&name, &params);
         assert_eq!(params["kind"], kind);
-        let _ = event.topic();
+        assert_eq!(event.topic(), topic, "{name}");
     }
 }
 
 #[test]
 fn error_fixtures_roundtrip() {
-    let cases = [
-        ("parseError", ErrorCode::ParseError),
-        ("unauthorized", ErrorCode::Unauthorized),
-        ("incompatibleVersion", ErrorCode::IncompatibleVersion),
-        ("sessionNotFound", ErrorCode::SessionNotFound),
-    ];
-    for (name, code) in cases {
+    for &(name, code) in ERROR_CASES {
         let name = format!("error.{name}");
         let value = load(&name);
         let failure: RpcFailure = roundtrip(&name, &value);
         assert_eq!(failure.error.error_code(), Some(code), "{name}");
     }
+    // Typed `data` of the errors that define one.
+    let value = load("error.harnessUnavailable");
+    let failure: RpcFailure = serde_json::from_value(value).unwrap();
+    let data = failure.error.data.unwrap();
+    let typed: HarnessUnavailableData = roundtrip("error.harnessUnavailable data", &data);
+    assert_eq!(typed.harness_id, "claude-acp");
+    assert_eq!(typed.alternative.as_deref(), Some("claude-cli"));
 }
 
 #[test]
@@ -153,20 +203,15 @@ fn every_fixture_file_is_checked() {
         expected.insert(format!("{m}.request"));
         expected.insert(format!("{m}.result"));
     }
-    for e in [
-        "event.sessionCreated",
-        "event.sessionExited",
-        "event.sessionClosed",
-        "event.sessionTitleChanged",
-        "event.sessionCwdChanged",
-        "event.sessionDetached",
-        "error.parseError",
-        "error.unauthorized",
-        "error.incompatibleVersion",
-        "error.sessionNotFound",
-        "frames",
-    ] {
-        expected.insert(e.to_owned());
+    for (kind, _) in EVENT_KINDS {
+        expected.insert(format!("event.{kind}"));
+    }
+    for (name, _) in ERROR_CASES {
+        expected.insert(format!("error.{name}"));
+    }
+    expected.insert("frames".to_owned());
+    for name in EXTRA_REQUESTS {
+        expected.insert((*name).to_owned());
     }
     let mut found = BTreeSet::new();
     for entry in std::fs::read_dir(dir()).unwrap() {

@@ -5,10 +5,23 @@
 //! - `FORGE_DATA_DIR`: directory for logs and UI state.
 //! - `FORGE_LOG`: log filter, e.g. `info` or `forged=debug,info` (default `info`).
 //! - `FORGE_LOG_STDERR=1`: also log to stderr (always on in debug builds).
+//! - `FORGE_FAKE_AGENT_BIN`: path of the Demo agent binary (default: next to
+//!   this executable). Debug builds only.
+//! - `FORGE_FAKE_AGENT_ARGS`: extra arguments for the Demo agent (tests).
+//!   Debug builds only.
+//! - `FORGE_HARNESS_PATH`: PATH searched for harnesses instead of `PATH`, so
+//!   tests and the e2e never find or probe a real harness. Debug builds only.
+//! - `FORGE_EXIT_ON_STDIN_EOF=1`: shut down when stdin reaches end of file, so
+//!   a parent that keeps a pipe on our stdin takes the daemon down with it even
+//!   when it dies without cleaning up (test harnesses).
 //!
 //! On success one JSON line (`DaemonReady`) is printed to stdout.
 
+mod agent_mgr;
+mod agent_pty;
 mod conn;
+mod inbox;
+mod limits;
 mod paths;
 mod server;
 mod session_mgr;
@@ -116,6 +129,27 @@ fn init_logging(
     Ok(guard)
 }
 
+/// Resolves once stdin reaches end of file (or fails). Read on a plain thread
+/// (stdin reads block); the thread ends with the process.
+async fn stdin_eof() {
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let spawned = std::thread::Builder::new()
+        .name("stdin-eof".to_owned())
+        .spawn(move || {
+            let mut sink = [0u8; 1024];
+            let mut stdin = std::io::stdin().lock();
+            while matches!(std::io::Read::read(&mut stdin, &mut sink), Ok(n) if n > 0) {}
+            let _ = tx.send(());
+        });
+    if let Err(e) = spawned {
+        tracing::warn!(error = %e, "cannot watch stdin; running until signalled");
+        return std::future::pending().await;
+    }
+    // Err: the thread is gone without sending, which also means stdin ended.
+    let _ = rx.await;
+    tracing::info!("stdin closed");
+}
+
 async fn shutdown_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     let (Ok(mut term), Ok(mut int)) = (
@@ -125,9 +159,18 @@ async fn shutdown_signal() {
         tracing::warn!("cannot install signal handlers; running until killed");
         return std::future::pending().await;
     };
+    let on_eof = std::env::var_os("FORGE_EXIT_ON_STDIN_EOF").is_some_and(|v| v == "1");
+    let eof = async {
+        if on_eof {
+            stdin_eof().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
     tokio::select! {
         _ = term.recv() => {}
         _ = int.recv() => {}
+        () = eof => {}
     }
 }
 

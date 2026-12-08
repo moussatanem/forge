@@ -17,6 +17,7 @@ export default defineConfig(
       'node_modules/**',
       'bench/dist/**',
       'bench/results/**',
+      'preview/dist/**',
     ],
   },
   js.configs.recommended,
@@ -45,11 +46,12 @@ export default defineConfig(
       '*.config.{js,mjs,ts,mts}',
       'bench/*.{mjs,ts}',
       'e2e/**/*.mjs',
+      'preview/*.{mjs,mts}',
     ],
     languageOptions: { globals: globals.node },
   },
   {
-    files: ['src/renderer/**/*.{ts,tsx}'],
+    files: ['src/renderer/**/*.{ts,tsx}', 'preview/src/**/*.{ts,tsx}'],
     languageOptions: { globals: globals.browser },
     plugins: { 'react-hooks': reactHooks, 'react-refresh': reactRefresh },
     rules: {

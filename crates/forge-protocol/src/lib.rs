@@ -4,13 +4,16 @@
 //! - [`frame`]: wire framing and codec (D-023).
 //! - [`rpc`]: JSON-RPC envelopes and error codes.
 //! - [`methods`]: the method table ([`methods::Method`], [`methods::METHODS`]).
-//! - [`system`], [`session`], [`event`], [`ui`]: parameter, result and event types.
+//! - [`system`], [`session`], [`agent`], [`inbox`], [`event`], [`ui`]: parameter,
+//!   result and event types.
 //!
 //! Serde casing: all object keys and enum tags are `camelCase`. No `u64` on the
 //! wire (D-030): ids are strings, timestamps are `f64` milliseconds.
 
+pub mod agent;
 pub mod event;
 pub mod frame;
+pub mod inbox;
 pub mod methods;
 pub mod rpc;
 pub mod session;

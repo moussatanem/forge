@@ -205,6 +205,10 @@ impl ClientMessage {
     ///
     /// Errors are already shaped as the JSON-RPC error to send back (with the
     /// request id when it could be recovered).
+    // The error is built once per bad frame and sent straight back; its size
+    // only crosses clippy's threshold when serde_json's `preserve_order`
+    // feature is unified in (pulled by `agent-client-protocol`).
+    #[allow(clippy::result_large_err)]
     pub fn parse(text: &str) -> Result<Self, (Option<RequestId>, RpcError)> {
         let value: Value = serde_json::from_str(text)
             .map_err(|e| (None, RpcError::new(ErrorCode::ParseError, e.to_string())))?;
@@ -332,6 +336,16 @@ error_codes! {
     SessionNotRunning = -32007,
     /// A size or count limit was exceeded (see the error message).
     LimitExceeded = -32008,
+    /// No agent with that id.
+    AgentNotFound = -32010,
+    /// The harness is not installed, not detected or needs an opt-in (e.g.
+    /// `allowNpx`); see the message / data.
+    HarnessUnavailable = -32011,
+    /// The agent's status does not allow this (e.g. prompting a stopped agent,
+    /// answering an item that is no longer pending).
+    InvalidAgentState = -32012,
+    /// A git operation failed (worktree creation or removal).
+    GitError = -32013,
 }
 
 #[cfg(test)]
