@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::{AgentId, AgentInfo, AgentStatus, AgentUpdate};
+use crate::inbox::{InboxItem, InboxItemId, InboxResolution};
 use crate::session::{SessionId, SessionInfo};
 
 /// Why the daemon detached a channel on its own.
@@ -27,6 +29,10 @@ pub const EVENT_METHOD: &str = "event";
 pub enum Topic {
     /// Session lifecycle and metadata events.
     Sessions,
+    /// Agent lifecycle, status and transcript events.
+    Agents,
+    /// Inbox items added and resolved.
+    Inbox,
 }
 
 /// A daemon event.
@@ -86,19 +92,94 @@ pub enum Event {
         /// Why it was detached.
         reason: DetachReason,
     },
+    /// An agent was created.
+    AgentCreated {
+        /// The new agent.
+        info: AgentInfo,
+    },
+    /// An agent's status or activity changed.
+    AgentStatusChanged {
+        /// Agent id.
+        id: AgentId,
+        /// New status.
+        status: AgentStatus,
+        /// What it is doing now.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        activity: Option<String>,
+        /// The agent's current `lastError` (as in `AgentInfo`); absent when
+        /// it has none. Set when the agent fails, typically together with
+        /// status `error`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        last_error: Option<String>,
+    },
+    /// An agent produced a transcript update (same `seq` / `at` as in
+    /// `agent.get`).
+    AgentUpdate {
+        /// Agent id.
+        id: AgentId,
+        /// Per-agent sequence number.
+        seq: u32,
+        /// Time, milliseconds since the Unix epoch.
+        at: f64,
+        /// The update.
+        update: AgentUpdate,
+        /// Same as `AgentUpdateRecord.truncated`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        truncated: Option<bool>,
+    },
+    /// An agent was removed from the daemon.
+    AgentRemoved {
+        /// Agent id.
+        id: AgentId,
+    },
+    /// An item was added to the inbox.
+    InboxItemAdded {
+        /// The new item.
+        item: InboxItem,
+    },
+    /// An inbox item was resolved and left the inbox.
+    InboxItemResolved {
+        /// Item id.
+        item_id: InboxItemId,
+        /// How and by whom (`outcome`, `by` inline).
+        #[serde(flatten)]
+        #[cfg_attr(feature = "ts", ts(flatten))]
+        resolution: InboxResolution,
+    },
+    /// This connection missed events (it fell behind the daemon's event
+    /// stream, or an event was too large to send). Sent only to the affected
+    /// connection, whatever its subscriptions, and only for topics it is
+    /// subscribed to. The client must reload the state of each listed topic
+    /// with the list methods (`session.list`; `agent.list` and `agent.get`
+    /// with its `sinceSeq`; `inbox.list`) instead of relying on the events
+    /// it received so far.
+    Resync {
+        /// Topics whose events may have been lost, sorted.
+        topics: Vec<Topic>,
+    },
 }
 
 impl Event {
-    /// Topic this event is published on.
-    pub fn topic(&self) -> Topic {
-        match self {
+    /// Topic this event is published on; `None` for per-connection notices
+    /// that are never published ([`Event::Resync`]).
+    pub fn topic(&self) -> Option<Topic> {
+        Some(match self {
             Event::SessionCreated { .. }
             | Event::SessionExited { .. }
             | Event::SessionClosed { .. }
             | Event::SessionTitleChanged { .. }
             | Event::SessionCwdChanged { .. }
             | Event::SessionDetached { .. } => Topic::Sessions,
-        }
+            Event::AgentCreated { .. }
+            | Event::AgentStatusChanged { .. }
+            | Event::AgentUpdate { .. }
+            | Event::AgentRemoved { .. } => Topic::Agents,
+            Event::InboxItemAdded { .. } | Event::InboxItemResolved { .. } => Topic::Inbox,
+            Event::Resync { .. } => return None,
+        })
     }
 }
 

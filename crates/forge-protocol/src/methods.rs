@@ -7,7 +7,12 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::agent::{
+    AgentCancelParams, AgentCreateParams, AgentGetParams, AgentGetResult, AgentHarnessesParams,
+    AgentInfo, AgentPromptParams, AgentRemoveParams, AgentStopParams, HarnessInfo,
+};
 use crate::event::{SubscribeParams, SubscribeResult};
+use crate::inbox::{InboxItem, InboxRespondParams};
 use crate::rpc::{ErrorCode, RequestId, RpcError, RpcRequest};
 use crate::session::{
     SessionAttachParams, SessionAttachResult, SessionCloseParams, SessionCreateParams,
@@ -68,20 +73,69 @@ pub struct MethodEntry {
     pub deps: Vec<(String, String)>,
 }
 
+/// Visits the named (exported) types reachable from a type expression.
+/// Wrappers such as `Vec<T>` / `Option<T>` / `()` have no file of their own;
+/// ts-rs reports their element type as a *generic*, not a dependency, so both
+/// are followed until a named type is reached.
+#[cfg(feature = "ts")]
+struct NamedTypes<'a> {
+    cfg: &'a ts_rs::Config,
+    /// Collect `(name, path)` of each named type and its dependencies.
+    deps: Option<&'a mut Vec<(String, String)>>,
+    /// Export each named type (with its dependencies).
+    export: bool,
+    err: Option<ts_rs::ExportError>,
+    /// Types already visited (some ts-rs impls list themselves as a generic).
+    seen: std::collections::HashSet<std::any::TypeId>,
+}
+
+#[cfg(feature = "ts")]
+impl NamedTypes<'_> {
+    fn push(&mut self, name: String, path: std::path::PathBuf) {
+        if let Some(out) = self.deps.as_deref_mut() {
+            let path = path.with_extension("").to_string_lossy().replace('\\', "/");
+            if !out.iter().any(|(n, _)| *n == name) {
+                out.push((name, path));
+            }
+        }
+    }
+}
+
+#[cfg(feature = "ts")]
+impl ts_rs::TypeVisitor for NamedTypes<'_> {
+    fn visit<U: ts_rs::TS + 'static + ?Sized>(&mut self) {
+        if !self.seen.insert(std::any::TypeId::of::<U>()) {
+            return;
+        }
+        match U::output_path() {
+            Some(path) => {
+                self.push(U::ident(self.cfg), path);
+                for d in U::dependencies(self.cfg) {
+                    self.push(d.ts_name, d.output_path);
+                }
+                if self.export && self.err.is_none() {
+                    self.err = U::export_all(self.cfg).err();
+                }
+            }
+            None => {
+                U::visit_dependencies(self);
+                U::visit_generics(self);
+            }
+        }
+    }
+}
+
 #[cfg(feature = "ts")]
 fn ts_deps<T: ts_rs::TS + 'static + ?Sized>(cfg: &ts_rs::Config, out: &mut Vec<(String, String)>) {
-    let mut push = |name: String, path: std::path::PathBuf| {
-        let path = path.with_extension("").to_string_lossy().replace('\\', "/");
-        if !out.iter().any(|(n, _)| *n == name) {
-            out.push((name, path));
-        }
-    };
-    if let Some(path) = T::output_path() {
-        push(T::ident(cfg), path);
+    use ts_rs::TypeVisitor;
+    NamedTypes {
+        cfg,
+        deps: Some(out),
+        export: false,
+        err: None,
+        seen: Default::default(),
     }
-    for d in T::dependencies(cfg) {
-        push(d.ts_name, d.output_path);
-    }
+    .visit::<T>();
 }
 
 macro_rules! methods {
@@ -130,28 +184,22 @@ macro_rules! methods {
     };
 }
 
-/// Export `T` and its dependencies when it is a named type; for wrappers
-/// (`Vec<T>`, `Option<T>`, `()`) export only the dependencies.
+/// Export every named type reachable from `T` (itself when named, else the
+/// element types of wrappers such as `Vec<T>` / `Option<T>`), with their
+/// dependencies.
 #[cfg(feature = "ts")]
 fn export_if_named<T: ts_rs::TS + 'static + ?Sized>(
     cfg: &ts_rs::Config,
 ) -> Result<(), ts_rs::ExportError> {
-    struct Visit<'a> {
-        cfg: &'a ts_rs::Config,
-        err: Option<ts_rs::ExportError>,
-    }
-    impl ts_rs::TypeVisitor for Visit<'_> {
-        fn visit<U: ts_rs::TS + 'static + ?Sized>(&mut self) {
-            if self.err.is_none() && U::output_path().is_some() {
-                self.err = U::export_all(self.cfg).err();
-            }
-        }
-    }
-    if T::output_path().is_some() {
-        return T::export_all(cfg);
-    }
-    let mut v = Visit { cfg, err: None };
-    T::visit_dependencies(&mut v);
+    use ts_rs::TypeVisitor;
+    let mut v = NamedTypes {
+        cfg,
+        deps: None,
+        export: true,
+        err: None,
+        seen: Default::default(),
+    };
+    v.visit::<T>();
     v.err.map_or(Ok(()), Err)
 }
 
@@ -183,6 +231,28 @@ methods! {
     UiStateGet = "ui.state.get" (UiStateGetParams) -> Option<Value>;
     /// Persist a UI value.
     UiStateSet = "ui.state.set" (UiStateSetParams) -> ();
+    /// Known harnesses and whether each can be launched.
+    AgentHarnesses = "agent.harnesses" (AgentHarnessesParams) -> Vec<HarnessInfo>;
+    /// Launch a new agent. Fails with `HarnessUnavailable`, `GitError`,
+    /// `LimitExceeded` or `SpawnFailed`.
+    AgentCreate = "agent.create" (AgentCreateParams) -> AgentInfo;
+    /// List agents.
+    AgentList = "agent.list" (NoParams) -> Vec<AgentInfo>;
+    /// One agent with its retained transcript.
+    AgentGet = "agent.get" (AgentGetParams) -> AgentGetResult;
+    /// Send a prompt (starts a turn). Fails with `InvalidAgentState` when the
+    /// agent cannot take one now.
+    AgentPrompt = "agent.prompt" (AgentPromptParams) -> ();
+    /// Cancel the current turn; its pending inbox items resolve as cancelled.
+    AgentCancel = "agent.cancel" (AgentCancelParams) -> ();
+    /// Stop the agent's process; the agent stays listed (status `done`).
+    AgentStop = "agent.stop" (AgentStopParams) -> ();
+    /// Forget an agent (stopping it first).
+    AgentRemove = "agent.remove" (AgentRemoveParams) -> ();
+    /// Pending inbox items, oldest `blockedSince` first.
+    InboxList = "inbox.list" (NoParams) -> Vec<InboxItem>;
+    /// Answer a permission item.
+    InboxRespond = "inbox.respond" (InboxRespondParams) -> ();
 }
 
 #[cfg(test)]
@@ -196,7 +266,7 @@ mod tests {
         for m in METHODS {
             assert!(seen.insert(*m), "duplicate method {m}");
         }
-        assert_eq!(METHODS.len(), 13);
+        assert_eq!(METHODS.len(), 23);
     }
 
     #[test]

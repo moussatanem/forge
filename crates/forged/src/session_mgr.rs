@@ -126,6 +126,7 @@ impl Session {
         let s = lock(&self.shared);
         SessionInfo {
             id: self.id.clone(),
+            owner: None,
             title: self.title.clone(),
             cwd: self.cwd.clone(),
             size: s.size,

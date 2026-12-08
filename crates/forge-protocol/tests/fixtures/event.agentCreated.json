@@ -1,0 +1,34 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "kind": "agentCreated",
+    "info": {
+      "id": "01938b00-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+      "name": "Demo agent",
+      "harnessId": "demo",
+      "status": "starting",
+      "cwd": "/home/user/.local/share/forge/worktrees/3f2a9c1e/01938b00",
+      "worktree": {
+        "path": "/home/user/.local/share/forge/worktrees/3f2a9c1e/01938b00",
+        "branch": "forge/demo-01938b00",
+        "repo": "/home/user/project"
+      },
+      "capabilities": {
+        "acp": true,
+        "permissions": true,
+        "structuredUpdates": true,
+        "liveTerminal": false,
+        "cancel": true,
+        "loadSession": false,
+        "resume": false,
+        "mcpHttp": false,
+        "mcpOverAcp": false,
+        "usage": true,
+        "cost": false,
+        "contextWindow": true
+      },
+      "createdAt": 1765190500123.5
+    }
+  }
+}

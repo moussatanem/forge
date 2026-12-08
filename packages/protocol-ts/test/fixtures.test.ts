@@ -6,6 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import {
+  type AgentInfo,
+  type AgentUpdate,
+  type AgentUpdateRecord,
+  type Capabilities,
   ErrorCode,
   EVENT_METHOD,
   FrameDecoder,
@@ -15,7 +19,11 @@ import {
   METHODS,
   encodeFrame,
   type Event,
+  type FileDiff,
   type Frame,
+  type HarnessUnavailableData,
+  type InboxItem,
+  type InboxOption,
   type MethodName,
   type MethodParams,
   type MethodResult,
@@ -52,6 +60,133 @@ const INFO: SessionInfo = {
   state: { kind: 'running' },
   pid: 4242,
   createdAtMs: 1765190400123.5,
+};
+
+const AID = '01938b00-1a2b-7c3d-8e4f-5a6b7c8d9e01';
+const AID2 = '01938b00-3c4d-7e5f-a061-7c8d9e0f1a23';
+const AID3 = '01938b00-4d5e-7f60-b172-8d9e0f1a2b34';
+const IID = '01938b01-2b3c-7d4e-9f50-6b7c8d9e0f12';
+const WT = '/home/user/.local/share/forge/worktrees/3f2a9c1e/01938b00';
+const CAPS: Capabilities = {
+  acp: true,
+  permissions: true,
+  structuredUpdates: true,
+  liveTerminal: false,
+  cancel: true,
+  loadSession: false,
+  resume: false,
+  mcpHttp: false,
+  mcpOverAcp: false,
+  usage: true,
+  cost: false,
+  contextWindow: true,
+};
+const PTY_CAPS: Capabilities = {
+  acp: false,
+  permissions: false,
+  structuredUpdates: false,
+  liveTerminal: true,
+  cancel: true,
+  loadSession: false,
+  resume: false,
+  mcpHttp: false,
+  mcpOverAcp: false,
+  usage: false,
+  cost: false,
+  contextWindow: false,
+};
+const STARTING: AgentInfo = {
+  id: AID,
+  name: 'Demo agent',
+  harnessId: 'demo',
+  status: 'starting',
+  cwd: WT,
+  worktree: { path: WT, branch: 'forge/demo-01938b00', repo: '/home/user/project' },
+  capabilities: CAPS,
+  createdAt: 1765190500123.5,
+};
+const WORKING: AgentInfo = { ...STARTING, status: 'working', activity: 'Editing DEMO.md' };
+const DIFF_NEW: FileDiff = {
+  path: `${WT}/DEMO.md`,
+  newText: '# Demo\n\nWritten by the Demo agent.\n',
+};
+const DIFF_EDIT: FileDiff = {
+  path: `${WT}/README.md`,
+  oldText: '# Project\n',
+  newText: '# Project\n\nSee DEMO.md.\n',
+};
+const EDIT_CALL: AgentUpdate = {
+  kind: 'toolCall',
+  toolCallId: 'call-2',
+  title: 'Write DEMO.md',
+  toolKind: 'edit',
+  status: 'pending',
+  locations: [{ path: `${WT}/DEMO.md` }],
+  content: [{ kind: 'diff', ...DIFF_NEW }],
+};
+const T0 = 1765190501000.25;
+const UPDATES: AgentUpdate[] = [
+  { kind: 'userMessage', text: 'Write DEMO.md' },
+  {
+    kind: 'plan',
+    entries: [
+      { content: 'Read the README', priority: 'high', status: 'completed' },
+      { content: 'Write DEMO.md', priority: 'medium', status: 'inProgress' },
+      { content: 'Run the tests', priority: 'low', status: 'pending' },
+    ],
+  },
+  { kind: 'thoughtChunk', text: 'The README describes the layout.' },
+  { kind: 'agentMessageChunk', text: 'I will add a short **DEMO.md**.' },
+  {
+    kind: 'toolCall',
+    toolCallId: 'call-1',
+    title: 'Read README.md',
+    toolKind: 'read',
+    status: 'completed',
+    locations: [{ path: `${WT}/README.md`, line: 1 }],
+    content: [{ kind: 'text', text: '# Project' }],
+  },
+  EDIT_CALL,
+  { kind: 'toolCallUpdate', toolCallId: 'call-2', status: 'completed' },
+  {
+    kind: 'toolCallUpdate',
+    toolCallId: 'call-3',
+    title: 'Link DEMO.md from README.md',
+    toolKind: 'edit',
+    status: 'inProgress',
+    locations: [{ path: `${WT}/README.md` }],
+    content: [{ kind: 'diff', ...DIFF_EDIT }],
+  },
+  { kind: 'filesChanged', paths: [`${WT}/DEMO.md`, `${WT}/README.md`] },
+  { kind: 'usage', used: 5120, size: 200000, cost: { amount: 0, currency: 'USD' } },
+  { kind: 'stderr', text: 'warning: telemetry disabled\n[truncated: 1048576 more bytes]' },
+];
+const RECORDS: AgentUpdateRecord[] = UPDATES.map((update, i) => ({
+  seq: 3 + i,
+  at: T0 + 100 * i,
+  update,
+  // The last one was cut to the size limit by the daemon.
+  ...(i === UPDATES.length - 1 ? { truncated: true } : {}),
+}));
+const ALLOW: InboxOption = { optionId: 'allow', name: 'Allow', kind: 'allowOnce' };
+const REJECT: InboxOption = { optionId: 'reject', name: 'Reject', kind: 'rejectOnce' };
+const OPTIONS: InboxOption[] = [
+  ALLOW,
+  { optionId: 'always', name: 'Always allow', kind: 'allowAlways' },
+  REJECT,
+  { optionId: 'never', name: 'Never', kind: 'rejectAlways' },
+];
+const ITEM: InboxItem = {
+  id: IID,
+  agentId: AID,
+  kind: 'permission',
+  blockedSince: 1765190502000.5,
+  title: 'Run make test',
+  toolCallId: 'call-4',
+  toolKind: 'execute',
+  command: 'make test',
+  paths: [WT],
+  options: OPTIONS,
 };
 
 function pair<M extends MethodName>(
@@ -136,6 +271,97 @@ const methods: { [M in MethodName]: Pair<M> } = {
     { key: 'layout', value: { version: 1, tabs: [] } },
     null,
   ),
+  'agent.harnesses': pair(13, 'agent.harnesses', { refresh: true }, [
+    { id: 'demo', name: 'Demo agent', kind: 'demo', available: true, version: '0.0.0' },
+    {
+      id: 'claude-acp',
+      name: 'Claude Code (ACP)',
+      kind: 'acp',
+      available: true,
+      viaNpx: true,
+      installHint: 'npm install -g @agentclientprotocol/claude-agent-acp',
+      alternative: 'claude-cli',
+    },
+    {
+      id: 'aider',
+      name: 'Aider',
+      kind: 'pty',
+      available: false,
+      missingReason: 'aider not found on PATH',
+      installHint: 'pipx install aider-chat',
+    },
+  ]),
+  'agent.create': pair(
+    14,
+    'agent.create',
+    {
+      harnessId: 'demo',
+      name: 'Demo agent',
+      location: { kind: 'worktree', repo: '/home/user/project', branch: 'forge/demo-01938b00' },
+      prompt: 'Write DEMO.md',
+      allowNpx: false,
+    },
+    STARTING,
+  ),
+  'agent.list': pair(15, 'agent.list', {}, [
+    WORKING,
+    {
+      id: AID2,
+      name: 'claude',
+      harnessId: 'claude-cli',
+      status: 'idle',
+      cwd: '/home/user/project',
+      sessionId: SID,
+      capabilities: PTY_CAPS,
+      createdAt: 1765190400000,
+    },
+    {
+      id: AID3,
+      name: 'Gemini',
+      harnessId: 'gemini',
+      status: 'error',
+      cwd: '/home/user/other',
+      capabilities: CAPS,
+      createdAt: 1765190300000,
+      lastError: 'initialize failed: process exited with code 1',
+    },
+  ]),
+  'agent.get': pair(
+    16,
+    'agent.get',
+    { id: AID, sinceSeq: 2, limit: 11 },
+    { info: WORKING, updates: RECORDS, more: true, nextSeq: 13 },
+  ),
+  'agent.prompt': pair(17, 'agent.prompt', { id: AID, text: 'Now run the tests' }, null),
+  'agent.cancel': pair(18, 'agent.cancel', { id: AID }, null),
+  'agent.stop': pair(19, 'agent.stop', { id: AID, force: true }, null),
+  'agent.remove': pair(20, 'agent.remove', { id: AID, removeWorktree: true }, null),
+  'inbox.list': pair(21, 'inbox.list', {}, [
+    ITEM,
+    {
+      id: '01938b01-5e6f-7071-8283-9e0f1a2b3c45',
+      agentId: AID,
+      kind: 'permission',
+      blockedSince: 1765190503000,
+      title: 'Write DEMO.md',
+      toolCallId: 'call-2',
+      toolKind: 'edit',
+      paths: [`${WT}/DEMO.md`],
+      diff: DIFF_NEW,
+      options: [ALLOW, REJECT],
+    },
+    {
+      id: '01938b01-6f70-7182-9394-0f1a2b3c4d56',
+      agentId: AID2,
+      kind: 'attention',
+      blockedSince: 1765190504000,
+      title: 'Do you want to make this edit?',
+      options: [],
+      excerpt: 'Edit src/main.rs?\n[truncated: 300000 more bytes]',
+      truncated: true,
+    },
+  ]),
+  'inbox.respond': pair(22, 'inbox.respond', { itemId: IID, decision: 'allowAlways' }, null),
 };
 
 function note(params: Event): EventNote {
@@ -157,6 +383,29 @@ const events: Record<string, EventNote> = {
     id: SID,
     channel: 2,
     reason: 'slowConsumer',
+  }),
+  'event.agentCreated': note({ kind: 'agentCreated', info: STARTING }),
+  'event.agentStatusChanged': note({
+    kind: 'agentStatusChanged',
+    id: AID,
+    status: 'error',
+    lastError: 'exited with code 1\nboom',
+  }),
+  'event.agentUpdate': note({
+    kind: 'agentUpdate',
+    id: AID,
+    seq: 8,
+    at: T0 + 500,
+    update: EDIT_CALL,
+  }),
+  'event.agentRemoved': note({ kind: 'agentRemoved', id: AID }),
+  'event.resync': note({ kind: 'resync', topics: ['agents', 'inbox'] }),
+  'event.inboxItemAdded': note({ kind: 'inboxItemAdded', item: ITEM }),
+  'event.inboxItemResolved': note({
+    kind: 'inboxItemResolved',
+    itemId: IID,
+    outcome: { kind: 'decision', decision: 'allowOnce' },
+    by: 'user',
   }),
 };
 
@@ -188,9 +437,42 @@ const errors: Record<string, RpcFailure> = {
       message: 'no session 01938a6e-0000-7000-8000-000000000000',
     },
   },
+  'error.agentNotFound': {
+    jsonrpc: '2.0',
+    id: 17,
+    error: { code: ErrorCode.AgentNotFound, message: `no agent ${AID3}` },
+  },
+  'error.harnessUnavailable': {
+    jsonrpc: '2.0',
+    id: 14,
+    error: {
+      code: ErrorCode.HarnessUnavailable,
+      message:
+        'harness claude-acp: claude-agent-acp not found on PATH (install: npm install -g @agentclientprotocol/claude-agent-acp)',
+      data: {
+        harnessId: 'claude-acp',
+        reason: 'claude-agent-acp not found on PATH',
+        installHint: 'npm install -g @agentclientprotocol/claude-agent-acp',
+        alternative: 'claude-cli',
+      } satisfies HarnessUnavailableData,
+    },
+  },
 };
 
-const expected: Record<string, unknown> = { ...events, ...errors };
+const extraRequests: Record<string, Req<'agent.create'>> = {
+  'agent.create.custom.request': {
+    jsonrpc: '2.0',
+    id: 26,
+    method: 'agent.create',
+    params: {
+      harnessId: 'custom',
+      location: { kind: 'dir', path: '/home/user/project' },
+      command: ['my-agent', '--acp'],
+    },
+  },
+};
+
+const expected: Record<string, unknown> = { ...events, ...errors, ...extraRequests };
 for (const m of METHODS) {
   expected[`${m}.request`] = methods[m].request;
   expected[`${m}.result`] = methods[m].result;

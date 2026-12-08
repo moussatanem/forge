@@ -3,4 +3,4 @@
 /**
  * Event topics a client can subscribe to.
  */
-export type Topic = "sessions";
+export type Topic = "sessions" | "agents" | "inbox";

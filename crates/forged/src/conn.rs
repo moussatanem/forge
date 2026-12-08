@@ -197,7 +197,7 @@ impl Conn {
     }
 
     async fn on_event(&self, event: Event) {
-        if !self.authed || !self.topics.contains(&event.topic()) {
+        if !self.authed || !event.topic().is_some_and(|t| self.topics.contains(&t)) {
             return;
         }
         self.send_event(&event).await;

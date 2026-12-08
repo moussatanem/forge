@@ -1,0 +1,42 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "kind": "inboxItemAdded",
+    "item": {
+      "id": "01938b01-2b3c-7d4e-9f50-6b7c8d9e0f12",
+      "agentId": "01938b00-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+      "kind": "permission",
+      "blockedSince": 1765190502000.5,
+      "title": "Run make test",
+      "toolCallId": "call-4",
+      "toolKind": "execute",
+      "command": "make test",
+      "paths": [
+        "/home/user/.local/share/forge/worktrees/3f2a9c1e/01938b00"
+      ],
+      "options": [
+        {
+          "optionId": "allow",
+          "name": "Allow",
+          "kind": "allowOnce"
+        },
+        {
+          "optionId": "always",
+          "name": "Always allow",
+          "kind": "allowAlways"
+        },
+        {
+          "optionId": "reject",
+          "name": "Reject",
+          "kind": "rejectOnce"
+        },
+        {
+          "optionId": "never",
+          "name": "Never",
+          "kind": "rejectAlways"
+        }
+      ]
+    }
+  }
+}

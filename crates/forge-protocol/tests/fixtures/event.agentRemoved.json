@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "method": "event",
+  "params": {
+    "kind": "agentRemoved",
+    "id": "01938b00-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+  }
+}

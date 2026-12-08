@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::AgentId;
+
 /// Session identifier: a UUIDv7 string.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -89,6 +91,12 @@ pub struct SessionInfo {
     pub pid: Option<u32>,
     /// Creation time, milliseconds since the Unix epoch.
     pub created_at_ms: f64,
+    /// Agent this session belongs to (its live terminal); absent for the
+    /// user's own terminals. Closing the agent's session ends the agent;
+    /// removing the agent closes the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub owner: Option<AgentId>,
 }
 
 /// `session.create` parameters.
