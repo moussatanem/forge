@@ -44,6 +44,7 @@ export default defineConfig(
       'vite-plugins/**/*.ts',
       '*.config.{js,mjs,ts,mts}',
       'bench/*.{mjs,ts}',
+      'e2e/**/*.mjs',
     ],
     languageOptions: { globals: globals.node },
   },

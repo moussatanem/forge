@@ -8,5 +8,20 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# TypeScript generation. Off by default so `forged` never builds ts-rs.
+ts = ["dep:ts-rs"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+ts-rs = { workspace = true, optional = true, features = ["serde-json-impl", "no-serde-warnings"] }
+
+[[bin]]
+name = "gen-ts"
+path = "src/bin/gen-ts.rs"
+required-features = ["ts"]
+
 [lints]
 workspace = true

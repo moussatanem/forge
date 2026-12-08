@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": null,
+  "error": {
+    "code": -32700,
+    "message": "expected value at line 1 column 1"
+  }
+}

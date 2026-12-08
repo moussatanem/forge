@@ -261,10 +261,11 @@ fn cannot_modify_existing_file_outside_scope() -> TestResult {
 fn private_tmp_and_dev_null_work() -> TestResult {
     require_sandbox!();
     let fx = Fixture::new()?;
-    // Here-documents use $TMPDIR in some shells; mktemp honours it everywhere.
+    // The template is explicit on purpose: BSD `mktemp` on macOS ignores `TMPDIR` when called
+    // without one (see `bare_mktemp_follows_platform_temp_rules`).
     let out = fx.sh(r#"set -e
         echo discard > /dev/null
-        t=$(mktemp)
+        t=$(mktemp "${TMPDIR:?}/forge.XXXXXX")
         echo tmp > "$t"
         case "$t" in "$TMPDIR"*) ;; *) echo "mktemp ignored TMPDIR: $t" >&2; exit 3;; esac
         cat <<EOF > heredoc.txt
@@ -274,6 +275,39 @@ EOF"#)?;
     assert_eq!(
         std::fs::read_to_string(fx.work.join("heredoc.txt"))?,
         "here\n"
+    );
+    let entries: Vec<_> = std::fs::read_dir(&fx.tmp)?.collect::<Result<_, _>>()?;
+    assert_eq!(
+        entries.len(),
+        1,
+        "temp file must land in the private TMPDIR"
+    );
+    Ok(())
+}
+
+/// GNU `mktemp` (Linux) honours `TMPDIR`, so a bare call lands in the private temp dir.
+///
+/// BSD `mktemp` (macOS) builds its path from `confstr(_CS_DARWIN_USER_TEMP_DIR)` and only falls
+/// back to `TMPDIR` when that is unavailable, so a bare call targets the shared per-user temp dir
+/// (`/var/folders/.../T`). That dir is outside the scope and must stay unwritable.
+#[test]
+fn bare_mktemp_follows_platform_temp_rules() -> TestResult {
+    require_sandbox!();
+    let fx = Fixture::new()?;
+    let out = fx.sh(r#"t=$(mktemp) || exit 7
+        case "$t" in "$TMPDIR"*) echo private ;; *) echo shared; rm -f "$t" ;; esac"#)?;
+    #[cfg(target_os = "linux")]
+    {
+        assert!(ok(&out));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "private");
+    }
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        out.status.code(),
+        Some(7),
+        "mktemp in the shared user temp dir must be denied: stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
     );
     Ok(())
 }
